@@ -1,0 +1,250 @@
+"""Reglas legales para VMP en Barcelona. Ante la duda, el tramo se excluye.
+
+OC  = Ordenanza de circulación de Barcelona (Gaseta Municipal, 12-12-2024)
+RGC = Reglamento General de Circulación (con el RD 518/2026)
+"""
+import re
+from dataclasses import dataclass
+
+CALZADAS = {"primary", "primary_link", "secondary", "secondary_link", "tertiary", "tertiary_link",
+            "unclassified", "residential", "living_street", "service"}
+VETADAS = {"motorway", "motorway_link", "trunk", "trunk_link"}
+ACCESO_NO = {"no", "private", "destination", "residents", "permit", "customers", "delivery", "foot", "psv",
+             "bus", "emergency", "military", "agricultural", "forestry", "permissive;private"}
+MOTOR_NO = {"no", "private", "destination", "permit", "delivery", "customers", "service", "emergency", "residents"}
+CARRETERA = re.compile(r"\b(AP?|B|BP|BV|C|N)-\d")
+# Una "calle de peatones" es una calle: plazas, paseos centrales, muelles, etc. son zonas peatonales.
+CALLE_PEATONAL = {"carrer", "calle", "passatge", "pasaje", "carreró", "baixada", "avinguda", "avenida", "travessera",
+                  "travessia", "ronda", "gran", "via", "camí", "camino", "carretera", "pas", "riera", "torrent",
+                  "volta", "pujada", "costa", "rec"}
+MAX_VMP = 25
+
+
+@dataclass(frozen=True)
+class Tramo:
+    ida: int            # km/h en el sentido del dibujo de OSM; 0 = prohibido
+    vuelta: int         # km/h en el sentido contrario; 0 = prohibido
+    tipo: str           # bici | bici_acera | calle30 | calle20 | peatonal | excluido
+    motivo: str
+    avisos: tuple = ()
+
+    @property
+    def permitido(self):
+        return bool(self.ida or self.vuelta)
+
+
+@dataclass(frozen=True)
+class Municipal:
+    """Lo que dice el conjunto "Carrers 30" sobre un tramo de OSM."""
+    es30: bool = False
+    ida: bool = True    # False = el Ayuntamiento contradice circular en ese sentido
+    vuelta: bool = True
+
+
+SIN_DATO = Municipal()
+
+
+def excluido(motivo, *avisos):
+    return Tramo(0, 0, "excluido", motivo, avisos)
+
+
+def velocidad(valor):
+    """km/h de una etiqueta maxspeed; None si falta o no se entiende."""
+    if not valor:
+        return None
+    if valor.strip().isdigit():
+        return int(valor)
+    return {"ES:zone30": 30, "ES:zone:30": 30, "ES:living_street": 20, "ES:urban": 50, "walk": 10}.get(valor)
+
+
+def sentidos(t):
+    """(ida, vuelta) permitidos, o None si es variable. Las excepciones para bicis no valen para VMP."""
+    v = t.get("oneway")
+    if v in ("reversible", "alternating"):
+        return None
+    if v == "-1":
+        return False, True
+    if v in ("yes", "true", "1") or t.get("junction") in ("roundabout", "circular"):
+        return True, False
+    if v is None and "yes" in (t.get("oneway:bicycle"), t.get("oneway:motor_vehicle"), t.get("oneway:vehicle")):
+        return True, False
+    return True, True
+
+
+def _acceso_vetado(t):
+    vmp = t.get("small_electric_vehicle") or t.get("electric_scooter")
+    if vmp in ("no", "private"):
+        return "Señalizado como prohibido para VMP"
+    if any(k + ":conditional" in t for k in ("access", "vehicle", "bicycle")):
+        return "Acceso con horario o condiciones: no se puede asegurar"
+    if t.get("bicycle") in ("no", "private", "dismount"):
+        return "Prohibido a bicicletas en OSM; no consta permiso para VMP"
+    general = t.get("vehicle") or t.get("access")
+    if general in ACCESO_NO:
+        return "Acceso privado o restringido"
+    return None
+
+
+def _carril_bici(t):
+    """Sentidos (ida, vuelta) con carril bici pintado o segregado dentro de la propia calzada."""
+    ida = vuelta = False
+    unico = t.get("oneway") in ("yes", "1", "true") or t.get("junction") == "roundabout"
+    for lado in ("", ":both", ":right", ":left"):
+        valor = t.get("cycleway" + lado)
+        if valor in ("opposite_lane", "opposite_track"):
+            vuelta = True
+        if valor not in ("lane", "track") or t.get(f"cycleway{lado}:lane") == "pictogram":
+            continue
+        propio = t.get(f"cycleway{lado}:oneway")
+        if propio == "no":
+            ida = vuelta = True
+        elif propio == "-1":
+            vuelta = True
+        elif propio == "yes" or unico or lado == ":right":
+            ida = True
+        elif lado == ":left":
+            vuelta = True
+        else:
+            ida = vuelta = True
+    return ida, vuelta
+
+
+def _via_ciclista(t):
+    vmax = velocidad(t.get("maxspeed")) or MAX_VMP
+    compartida = t.get("foot") in ("yes", "designated", "permissive") or t.get("segregated") == "no"
+    en_acera = t["highway"] != "cycleway" or t.get("footway") == "sidewalk" or t.get("surface") == "paving_stones"
+    if t["highway"] == "cycleway" and not compartida and not en_acera and (
+            t.get("segregated") == "yes" or t.get("foot") == "no"):
+        return min(vmax, MAX_VMP), "bici", "Carril bici separado de los peatones (OC 14 ter.3.b)"
+    if compartida or en_acera:
+        return min(vmax, 10), "bici_acera", "Carril bici en acera o junto a peatones (OC 14 ter.3.e)"
+    return min(vmax, 10), "bici_acera", "Carril bici sin dato de separación: se aplica 10 km/h (OC 14 ter.3.e)"
+
+
+def _limite_calzada(t, muni):
+    """(límite, motivo, avisos) o (None, motivo, avisos) si no se puede asegurar que sea de 30 o menos."""
+    via = t["highway"]
+    valores = [velocidad(t[k]) for k in ("maxspeed", "maxspeed:forward", "maxspeed:backward") if k in t]
+    if None in valores:
+        return None, "Límite de velocidad ilegible en OSM", ()
+    if valores:
+        limite = max(valores)
+        if limite > 30:
+            if muni.es30:
+                return None, f"Contradicción: OSM dice {limite} km/h y el Ayuntamiento calle 30", ("conflicto",)
+            return None, f"Límite de {limite} km/h sin carril bici (OC 14 ter.3.a)", ()
+        if via == "living_street":
+            limite = min(limite, 20)
+        dudoso = limite == 30 and via != "service" and not muni.es30
+        return limite, f"Límite de {limite} km/h según OSM" + (" y Ayuntamiento" if muni.es30 else ""), (
+            ("sin_confirmar",) if dudoso else ())
+    if via == "living_street":
+        return 20, "Calle residencial o plataforma única: 20 km/h por norma (RGC 50.1.a)", ("deducido",)
+    if via == "service":
+        return None, "Vía de servicio sin límite de velocidad conocido", ()
+    if muni.es30:
+        return 30, "Calle 30 según el Ayuntamiento", ("municipal",)
+    unico = sentidos(t) != (True, True)
+    if t.get("lanes") == ("1" if unico else "2"):
+        return 30, "Un solo carril por sentido: 30 km/h por norma (RGC 50.1.b)", ("deducido",)
+    return None, "Límite de velocidad desconocido", ("sin_limite",)
+
+
+def clasificar(t, muni=SIN_DATO, paseo=False):
+    """Decide si un VMP puede circular por una vía de OSM.
+
+    muni: contraste municipal. paseo: la vía peatonal discurre junto a la calzada del mismo nombre.
+    """
+    via = t["highway"]
+    if via == "cycleway" or (via in ("footway", "path") and t.get("bicycle") == "designated"):
+        vetado = _acceso_vetado(t)
+        if vetado:
+            return excluido(vetado)
+        if via != "cycleway" and t.get("surface") in ("ground", "dirt", "unpaved", "gravel", "fine_gravel", "compacted"):
+            return excluido("Camino sin pavimentar: no consta como vía ciclista urbana")
+        s = sentidos(t)
+        if s is None:
+            return excluido("Sentido variable")
+        v, tipo, motivo = _via_ciclista(t)
+        return Tramo(v * s[0], v * s[1], tipo, motivo)
+    if via in ("footway", "path", "steps", "corridor", "track", "bridleway"):
+        return excluido("Acera, camino o paso peatonal (OC 14 ter.2.f)")
+    if via in VETADAS:
+        return excluido("Autovía o ronda (RGC 38.4)")
+    if via not in CALZADAS and via != "pedestrian":
+        return excluido("Tipo de vía no apto o desconocido")
+
+    vetado = _acceso_vetado(t)
+    if vetado:
+        return excluido(vetado)
+    s = sentidos(t)
+    if s is None:
+        return excluido("Sentido variable")
+    ida, vuelta = s[0] and muni.ida, s[1] and muni.vuelta
+    avisos = ("sentido",) if (ida, vuelta) != s else ()
+
+    if via == "pedestrian":
+        if t.get("area") == "yes":
+            return excluido("Plaza o superficie peatonal, no es una calle")
+        if (t.get("name") or "").lower().split(" ")[0] not in CALLE_PEATONAL:
+            return excluido("Zona peatonal que no consta como calle (OC 14 ter.2.f)")
+        if paseo:
+            return excluido("Paseo o acera junto a la calzada, no es una calle peatonal (OC 14 ter.2.f)")
+        if t.get("tunnel") == "yes":
+            return excluido("Túnel sin carril bici (RGC 38.4)")
+        if not (ida or vuelta):
+            return excluido("Contradicción de sentido entre OSM y Ayuntamiento", "conflicto")
+        v = min(velocidad(t.get("maxspeed")) or 10, 10)
+        return Tramo(v * ida, v * vuelta, "peatonal", "Calle peatonal, con prioridad del peatón (OC 14 ter.2.k)", avisos)
+
+    if t.get("area") == "yes":
+        return excluido("Superficie, no es una calle")
+    if via == "service" and t.get("service") in ("parking_aisle", "driveway", "emergency_access", "drive-through"):
+        return excluido("Aparcamiento o acceso privado")
+    bici = _carril_bici(t)
+    limite, motivo, extra = _limite_calzada(t, muni)
+    calzada = None
+    if t.get("bicycle") == "use_sidepath":
+        calzada = "Carril bici paralelo obligatorio: calzada excluida"
+    elif t.get("tunnel") == "yes":
+        calzada = "Túnel sin carril bici (RGC 38.4)"
+    elif CARRETERA.search(t.get("ref", "")) and not muni.es30:
+        calzada = "Carretera o travesía (RGC 38.4)"
+    elif limite is None:
+        calzada, avisos = motivo, extra
+    elif not (ida or vuelta):
+        calzada, avisos = "Contradicción de sentido entre OSM y Ayuntamiento", ("conflicto",)
+    cerrada = t.get("motor_vehicle") in MOTOR_NO
+    if calzada is None and (cerrada or t.get("lanes") == "1") and "designated" in (t.get("psv"), t.get("bus")):
+        calzada, avisos = "Reservada al bus (OC 14 ter.2): no consta permiso para VMP", ()
+    # En una calle de 10 o 20, su carril bici tampoco da derecho a ir más rápido.
+    carril = min(limite or MAX_VMP, MAX_VMP)
+    if calzada is None:
+        avisos += extra
+        v = min(limite, 10 if cerrada else MAX_VMP)
+        tipo = "peatonal" if cerrada else "calle20" if limite <= 20 else "calle30"
+        if cerrada:
+            motivo = "Calle con motor restringido: se trata como peatonal (OC 14 ter.2.k)"
+        # El carril bici de la propia vía añade sentidos que la calzada no permite.
+        return Tramo(max(v * ida, carril * bici[0]), max(v * vuelta, carril * bici[1]), tipo, motivo, avisos)
+    if any(bici):
+        return Tramo(carril * bici[0], carril * bici[1], "bici", "Solo por el carril bici de la vía (OC 14 ter.3.b)")
+    return excluido(calzada, *avisos)
+
+
+def a_pie(t):
+    """¿Se puede ir andando empujando el patinete? Sin escaleras ni carreteras sin acera."""
+    via, pie = t["highway"], t.get("foot")
+    if via not in CALZADAS | {"pedestrian", "footway", "path", "cycleway"} or t.get("indoor") == "yes":
+        return False
+    if pie in ("no", "private", "customers") or (pie is None and t.get("access") in ACCESO_NO):
+        return False
+    if via == "cycleway":
+        return pie in ("yes", "designated", "permissive")
+    if via == "service" and t.get("service") in ("parking_aisle", "driveway", "emergency_access", "drive-through"):
+        return False
+    if via in CALZADAS - {"living_street", "residential", "service"}:
+        acera = t.get("sidewalk") or t.get("sidewalk:both")
+        if acera in ("no", "none") or (acera is None and (t.get("tunnel") == "yes" or CARRETERA.search(t.get("ref", "")))):
+            return False
+    return True

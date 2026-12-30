@@ -1,0 +1,32 @@
+# Publica la carpeta web/ en GitHub Pages con cada subida a main.
+name: Publicar
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      # Las pruebas que recorren la ciudad necesitan los datos originales (78 MB), que no se suben: se pasan en local.
+      - name: Reglas legales y versión al día
+        run: |
+          python3 -m unittest tests/test_reglas.py tests/test_paquete.py
+          node --test tests/ruta.test.js tests/orden.test.js
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+      - id: pages
+        uses: actions/deploy-pages@v5

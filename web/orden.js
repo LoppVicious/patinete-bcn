@@ -1,0 +1,67 @@
+// Orden de paradas que minimiza el tiempo total (Held-Karp: óptimo exacto, válido con sentidos únicos).
+export const MAX_PARADAS = 15;
+
+// t[i][j]: segundos de i a j; el 0 es la salida. Devuelve los índices de las paradas en orden.
+export function ordenar(t, volver = false) {
+  const n = t.length - 1, total = 1 << n;
+  const coste = new Float64Array(total * n).fill(Infinity), previo = new Int8Array(total * n).fill(-1);
+  for (let j = 0; j < n; j++) coste[(1 << j) * n + j] = t[0][j + 1];
+  for (let s = 1; s < total; s++) for (let j = 0; j < n; j++) {
+    const c = coste[s * n + j];
+    if (c === Infinity) continue;
+    for (let k = 0; k < n; k++) {
+      if (s & (1 << k)) continue;
+      const i = (s | (1 << k)) * n + k, d = c + t[j + 1][k + 1];
+      if (d < coste[i]) { coste[i] = d; previo[i] = j; }
+    }
+  }
+  let s = total - 1, ultimo = -1, mejor = Infinity;
+  for (let j = 0; j < n; j++) {
+    const c = coste[s * n + j] + (volver ? t[j + 1][0] : 0);
+    if (c < mejor) { mejor = c; ultimo = j; }
+  }
+  if (ultimo < 0) return null;
+  const orden = [];
+  for (let j = ultimo; j >= 0;) {
+    orden.push(j + 1);
+    const p = previo[s * n + j];
+    s ^= 1 << j;
+    j = p;
+  }
+  return { orden: orden.reverse(), segundos: mejor };
+}
+
+export function duracion(t, orden, volver = false) {
+  const camino = [0, ...orden, ...(volver ? [0] : [])];
+  return camino.slice(1).reduce((n, j, i) => n + t[camino[i]][j], 0);
+}
+
+// Orden óptimo y ruta de cada etapa. `lugares`: [salida, ...paradas], cada uno { nombre, punto }.
+// `tiempos` guarda lo ya calculado entre dos puntos, para que añadir una parada no repita el resto.
+// `avanzar(hechos, total)` se espera tras cada salida; si devuelve false, se abandona y devuelve null.
+export async function planificar(red, lugares, volver, tiempos, avanzar) {
+  const fuera = lugares.find((l) => !red.cubre(l.punto));
+  if (fuera) throw new Error(`«${fuera.nombre}» está fuera de la zona cubierta (Barcelona).`);
+  const n = lugares.length - 1;
+  let orden = [1], ahorro = 0;
+  if (n > 1) {
+    const clave = (i, j) => `${lugares[i].punto}|${lugares[j].punto}`;
+    for (let i = 0; i <= n; i++) {
+      const faltan = lugares.map((_, j) => j).filter((j) => j !== i && (j || volver) && !tiempos.has(clave(i, j)));
+      if (faltan.length) red.segundos(lugares[i].punto, faltan.map((j) => lugares[j].punto))
+        .forEach((s, k) => tiempos.set(clave(i, faltan[k]), s));
+      if (!await avanzar(i + 1, n + 1)) return null;
+    }
+    const t = lugares.map((_, i) => lugares.map((_, j) => i === j ? 0 : tiempos.get(clave(i, j)) ?? Infinity));
+    const mejor = ordenar(t, volver);
+    if (!mejor) throw new Error("No hay ninguna ruta legal que pase por todas las paradas.");
+    orden = mejor.orden;
+    ahorro = duracion(t, t.slice(1).map((_, i) => i + 1), volver) - mejor.segundos;
+  }
+  const camino = [0, ...orden, ...(volver ? [0] : [])];
+  const etapas = camino.slice(1).map((j, i) => {
+    const { sentidos, ...ruta } = red.calcular(lugares[camino[i]].punto, lugares[j].punto);
+    return { hasta: j, ...ruta };
+  });
+  return { etapas, ahorro };
+}

@@ -1,0 +1,211 @@
+// Modo navegación: sigue la posición, da las indicaciones, pide otra ruta al desviarse y mantiene la pantalla encendida.
+import { Seguimiento, describir, distancia, nombreVia, rumbo } from "./seguir.js";
+
+const $ = (id) => document.getElementById(id);
+const FLECHAS = {
+  recto: "M12 21V4M6 10l6-6 6 6", derecha: "M7 21v-8a4 4 0 0 1 4-4h9M15 4l5 5-5 5", izquierda: "M17 21v-8a4 4 0 0 0-4-4H4M9 4 4 9l5 5",
+  vuelta: "M17 21V9a5 5 0 0 0-10 0v7M3 12l4 4 4-4", llegar: "M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5",
+  pie: "M13 4.5v.01M10 21l2-6-2.5-2.5L11 8l3 3h3M9.5 8.5 7 12M12 15l3 2 1 4",
+};
+const flecha = (m) => m.tipo === "llegar" ? "llegar" : m.tipo === "bajar" ? "pie" : Math.abs(m.giro) < 35 ? "recto"
+  : Math.abs(m.giro) > 150 ? "vuelta" : m.giro > 0 ? "derecha" : "izquierda";
+const RECALCULAR_CADA = 8000, SIN_SENAL = 12000, RECENTRAR = 10000;
+
+// `pedirEtapa(desde, hasta)` devuelve la etapa nueva; `alTerminar(entregadas, posicion, completo)` se llama al salir.
+export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, duracion, alEntregar, alTerminar, simulador }) {
+  const puck = Object.assign(document.createElement("div"), { className: "yo" });
+  const marca = new maplibregl.Marker({ element: puck, rotationAlignment: "map", pitchAlignment: "map" });
+  let etapas, n, g, vigilante, reloj, bloqueo, ultima, pidiendo, ultimoCalculo, centrado, vuelve, cuadro, vista, situado, seguro, activa = false;
+
+  // --- Pantalla encendida ---
+  async function encender() {
+    if (!activa || document.visibilityState !== "visible" || (bloqueo && !bloqueo.released)) return;
+    try {
+      const b = await navigator.wakeLock.request("screen");
+      if (activa) bloqueo = b; else b.release();
+    } catch {
+      avisar("Este navegador no puede mantener la pantalla encendida: desactiva el bloqueo automático en Ajustes.");
+    }
+  }
+  // El sistema la suelta al cambiar de aplicación: hay que volver a pedirla.
+  document.addEventListener("visibilitychange", encender);
+
+  // --- Movimiento suave entre lecturas del GPS ---
+  function mover(punto, giro) {
+    const ahora = performance.now();
+    const de = vista ?? { punto, giro };
+    const salto = distancia(de.punto, punto) > 200;
+    const dura = salto || !vista ? 0 : Math.min(1500, Math.max(300, ahora - (vista.t ?? ahora - 1000)));
+    const dg = ((giro - de.giro + 540) % 360) - 180, inicio = { punto: de.punto, giro: de.giro };
+    vista = { ...inicio, t: ahora };
+    cancelAnimationFrame(cuadro);
+    const paso = (t) => {
+      const f = dura ? Math.max(0, Math.min(1, (t - ahora) / dura)) : 1;
+      vista.punto = [inicio.punto[0] + (punto[0] - inicio.punto[0]) * f, inicio.punto[1] + (punto[1] - inicio.punto[1]) * f];
+      vista.giro = inicio.giro + dg * Math.min(1, f * 1.5);
+      marca.setLngLat(vista.punto).setRotation(vista.giro);
+      if (centrado) mapa.jumpTo({ center: vista.punto, bearing: vista.giro });
+      if (f < 1) cuadro = requestAnimationFrame(paso);
+    };
+    paso(ahora);
+  }
+  function centrar() {
+    clearTimeout(vuelve);
+    $("centrar").hidden = true;
+    if (!vista) { centrado = true; return; }
+    centrado = false;
+    mapa.easeTo({ center: vista.punto, bearing: vista.giro, zoom: 17, pitch: 45, duration: 700,
+      padding: { top: innerHeight * .35, bottom: 0, left: 0, right: 0 } });
+    vuelve = setTimeout(() => { if (activa) centrado = true; }, 720);
+  }
+  // Tocar el mapa lo suelta para mirar alrededor; se recentra solo.
+  function soltar() {
+    if (!activa) return;
+    centrado = false;
+    $("centrar").hidden = false;
+    clearTimeout(vuelve);
+    vuelve = setTimeout(centrar, RECENTRAR);
+  }
+  mapa.getCanvasContainer().addEventListener("pointerdown", soltar);
+  mapa.getCanvasContainer().addEventListener("wheel", soltar, { passive: true });
+  $("centrar").onclick = centrar;
+
+  // --- Indicaciones ---
+  const poner = (id, texto) => { if ($(id).textContent !== texto) $(id).textContent = texto; };
+  function mostrar(e) {
+    const m = e.maniobra, destino = etapas[n].nombre;
+    let icono = flecha(m), titulo = describir(m), lejos = `En ${metros(e.falta)}`, via = m.tipo === "llegar" ? destino : nombreVia(m.via);
+    if (m.tipo === "bajar") via = m.final ? `hasta ${destino}` : "Trozo en el que no se puede circular";
+    if (e.tramo.pie && m.tipo !== "llegar") { lejos = `A pie ${metros(e.falta)}`; icono = "pie"; }
+    if (e.falta < 15 && m.tipo !== "llegar") lejos = "Ahora";
+    if (e.llegado) { icono = "llegar"; lejos = "Has llegado"; titulo = destino; via = ""; }
+    if (e.separado && !e.llegado) { icono = "recto"; lejos = pidiendo ? "Recalculando…" : "Fuera de la ruta"; titulo = "Vuelve a la ruta"; via = ""; }
+    $("flecha").firstElementChild.setAttribute("d", FLECHAS[icono]);
+    poner("lejos", lejos); poner("titulo", titulo); poner("via", via);
+    $("limite").hidden = e.tramo.pie || e.separado;
+    poner("limite", String(e.tramo.v));
+    poner("queda", duracion(e.segundos));
+    poner("quedan", `${metros(e.metros)} · ${new Date(Date.now() + e.segundos * 1000).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}`);
+    poner("hacia", etapas.length > 1 ? `${n + 1} de ${etapas.length} · ${destino}` : destino);
+    $("siguiente").classList.toggle("lista", e.llegado);
+  }
+
+  function pintar() {
+    dibujar([...g.resto(), ...etapas.slice(n + 1).flatMap((e) => e.tramos.map(({ pie, linea }) => ({ pie, linea, luego: true })))]);
+  }
+  function empezarEtapa(etapa) {
+    g = new Seguimiento(etapa);
+    rotular();
+    simulador?.seguir(etapa);
+    pintar();
+  }
+
+  async function recalcular(desde) {
+    if (pidiendo || Date.now() - ultimoCalculo < RECALCULAR_CADA) return;
+    const esta = pidiendo = Symbol(), destino = etapas[n];
+    ultimoCalculo = Date.now();
+    try {
+      const nueva = await pedirEtapa(desde, destino.punto);
+      if (!activa || pidiendo !== esta) return;
+      etapas[n] = { ...destino, ...nueva };
+      empezarEtapa(etapas[n]);
+      if (ultima) situar(ultima);
+    } catch (e) {
+      if (activa && pidiendo === esta) avisar(e.message);
+    } finally {
+      if (pidiendo === esta) pidiendo = null;
+    }
+  }
+
+  function situar({ punto, precision, t, giro }) {
+    const e = g.mover(punto, precision, t);
+    if (e.impreciso) return avisar("GPS poco preciso. Sigue las señales mientras se recupera.");
+    if (e.separado) mover(punto, giro ?? vista?.giro ?? 0);
+    else mover(e.punto, e.rumbo);
+    // Al llegar te mueves por el portal: ahí no se recalcula.
+    if (e.desviado && distancia(punto, g.punto(g.total)) > 40) recalcular(punto);
+    mostrar(e);
+    if (!e.separado) pintar();
+  }
+  function lectura({ coords: c }) {
+    const punto = [c.longitude, c.latitude], previo = ultima, t = Date.now();
+    const giro = c.speed > 1 && c.heading != null && !Number.isNaN(c.heading) ? c.heading
+      : previo && distancia(previo.punto, punto) > 4 ? rumbo(previo.punto, punto) : previo?.giro;
+    ultima = { punto, precision: c.accuracy, t, giro };
+    situar(ultima);
+    if (vista && !situado) { situado = true; marca.addTo(mapa); centrar(); }
+  }
+  function fallo(e) {
+    if (e.code !== 1) return avisar("Sin señal GPS. Buscando…");
+    salir();
+    avisar("Para navegar hace falta tu ubicación. Permítela en los ajustes del navegador.");
+  }
+
+  function siguiente() {
+    if (!activa) return;
+    alEntregar(etapas[n].lugar);
+    if (++n === etapas.length) return salir(true);
+    pidiendo = null;
+    ultimoCalculo = 0;
+    empezarEtapa(etapas[n]);
+    if (ultima) situar(ultima); else mostrar(g.estado());
+    centrar();
+  }
+  // Lejos del portal hace falta un segundo toque: con guantes es fácil darle sin querer y perder la parada.
+  function entregado() {
+    if (g.total - g.s > 150 && !seguro) {
+      $("siguiente").textContent = "¿Seguro?";
+      seguro = setTimeout(rotular, 3000);
+      return;
+    }
+    siguiente();
+  }
+  function rotular() {
+    clearTimeout(seguro);
+    seguro = null;
+    $("siguiente").textContent = etapas[n]?.lugar ? "Entregado" : "Terminar";
+  }
+  $("siguiente").onclick = entregado;
+  $("salir").onclick = () => salir();
+
+  function salir(completo = false) {
+    if (!activa) return;
+    activa = false;
+    navigator.geolocation.clearWatch(vigilante);
+    clearInterval(reloj);
+    clearTimeout(vuelve);
+    clearTimeout(seguro);
+    seguro = null;
+    cancelAnimationFrame(cuadro);
+    bloqueo?.release();
+    bloqueo = null;
+    simulador?.seguir(null);
+    marca.remove();
+    document.body.classList.remove("navegando");
+    mapa.stop();
+    mapa.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 400 });
+    alTerminar(ultima?.punto, completo);
+  }
+
+  return {
+    // Cada etapa: la calculada, más { nombre, punto, lugar } de su destino.
+    empezar(lista) {
+      if (!navigator.geolocation) return avisar("Este navegador no da la ubicación.");
+      etapas = lista; n = 0; ultima = vista = pidiendo = null; situado = false; ultimoCalculo = 0; centrado = false;
+      activa = true;
+      document.body.classList.add("navegando");
+      $("centrar").hidden = true;
+      empezarEtapa(etapas[0]);
+      mostrar(g.estado());
+      vigilante = navigator.geolocation.watchPosition(lectura, fallo, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
+      reloj = setInterval(() => { if (ultima && Date.now() - ultima.t > SIN_SENAL) avisar("Sin señal GPS. Buscando…"); }, 5000);
+      encender();
+    },
+    // Lo que se ve cortado es la manzana que viene; si vas a pie, la calle a la que ibas a subir.
+    delante() { return ultima ? g.proximoTramo() : null; },
+    // Tras marcar un tramo, la ruta en curso ya no vale.
+    rehacer() { ultimoCalculo = 0; pidiendo = null; recalcular(ultima?.punto ?? g.punto(0)); },
+    get activa() { return activa; },
+    get pantallaEncendida() { return Boolean(bloqueo && !bloqueo.released); },
+  };
+}

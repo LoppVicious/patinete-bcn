@@ -1,0 +1,75 @@
+"""Comprueba el grafo generado contra las etiquetas crudas de OSM, sin pasar por reglas.py."""
+import json
+import pathlib
+import unittest
+
+RAIZ = pathlib.Path(__file__).resolve().parent.parent
+FUERA = {"motorway", "motorway_link", "trunk", "trunk_link", "steps", "track", "busway", "bus_guideway",
+         "construction", "proposed", "corridor", "elevator", "platform", "bridleway"}
+
+
+def lee(ruta):
+    return json.loads((RAIZ / ruta).read_text(encoding="utf-8"))
+
+
+class Grafo(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.vias = {e["id"]: e for e in lee("datos/osm.json")["elements"] if e["type"] == "way"}
+        red = lee("web/datos/red.json")
+        cls.nodos, cls.todas, cls.tabla = red["osm"], red["aristas"], red["vias"]
+        cls.aristas = [a for a in cls.todas if a[2] or a[3]]
+
+    def carril(self, t):
+        return any(k.startswith("cycleway") and v in ("lane", "track", "opposite_lane", "opposite_track")
+                   for k, v in t.items())
+
+    def test_ningun_tramo_prohibido(self):
+        self.assertGreater(len(self.aristas), 15000)
+        for a in self.aristas:
+            t = self.vias[self.tabla[a[7]][0]]["tags"]
+            aviso = f"way {self.tabla[a[7]][0]}: {t}"
+            self.assertNotIn(t["highway"], FUERA, aviso)
+            self.assertNotIn(t.get("access"), ("no", "private", "psv"), aviso)
+            self.assertNotIn(t.get("bicycle"), ("no", "dismount"), aviso)
+            self.assertNotEqual(t.get("small_electric_vehicle"), "no", aviso)
+            if t["highway"] in ("footway", "path"):
+                self.assertEqual(t.get("bicycle"), "designated", aviso)
+            elif t["highway"] not in ("cycleway", "pedestrian") and not self.carril(t):
+                self.assertLessEqual(int(t.get("maxspeed", "30")), 30, aviso)
+                self.assertNotEqual(t.get("tunnel"), "yes", aviso)
+
+    def test_nunca_en_sentido_contrario(self):
+        for a in self.aristas:
+            via = self.vias[self.tabla[a[7]][0]]
+            t, orden = via["tags"], via["nodes"]
+            if self.carril(t):
+                continue  # el carril bici puede ir a contramano; lo cubre test_reglas
+            u, v = self.nodos[a[0]], self.nodos[a[1]]
+            self.assertIn(u, orden)
+            self.assertIn(v, orden)
+            if orden.count(u) == orden.count(v) == 1:
+                self.assertLess(orden.index(u), orden.index(v), f"way {self.tabla[a[7]][0]} dibujada al revés")
+            if t.get("oneway") in ("yes", "1", "true") or t.get("junction") == "roundabout":
+                self.assertEqual(a[3], 0, f"way {self.tabla[a[7]][0]}")
+            elif t.get("oneway") == "-1":
+                self.assertEqual(a[2], 0, f"way {self.tabla[a[7]][0]}")
+
+    def test_velocidades(self):
+        for a in self.aristas:
+            t = self.vias[self.tabla[a[7]][0]]["tags"]
+            self.assertTrue(0 < max(a[2], a[3]) <= 25)
+            if t["highway"] in ("pedestrian", "footway", "path"):
+                self.assertLessEqual(max(a[2], a[3]), 10)
+
+    def test_a_pie_sin_escaleras_ni_autovias(self):
+        for a in self.todas:
+            t = self.vias[self.tabla[a[7]][0]]["tags"]
+            if a[4]:
+                self.assertNotIn(t["highway"], FUERA, t)
+                self.assertNotIn(t.get("foot"), ("no", "private"), t)
+            self.assertTrue(a[2] or a[3] or a[4], "arista inservible")
+
+
+if __name__ == "__main__":
+    unittest.main()

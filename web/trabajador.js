@@ -1,0 +1,41 @@
+// El cálculo va en segundo plano para que el mapa no se congele.
+import { planificar } from "./orden.js";
+import { Red } from "./ruta.js";
+const red = fetch("datos/red.json").then((r) => {
+  if (!r.ok) throw new Error();
+  return r.json();
+}).then((d) => new Red(d));
+red.then(() => postMessage({ lista: true }), () => postMessage({ fallo: "No se ha podido cargar la red de calles. Recarga la página." }));
+
+const tiempos = new Map();
+let ultima = 0;
+onmessage = async ({ data }) => {
+  if (data.marcas) {
+    const perdidas = (await red).excluir(data.marcas);
+    tiempos.clear();
+    if (perdidas.length) postMessage({ perdidas });
+    return;
+  }
+  if (data.tramoEn) return postMessage({ tramo: (await red).tramoEn(data.tramoEn) });
+  const { id, lugares, volver, desde, hasta } = data;
+  ultima = id;
+  // Entre salida y salida se atienden los mensajes nuevos: si hay otra petición, esta se abandona.
+  const avanzar = async (hechos, total) => {
+    postMessage({ id, hechos, total });
+    await new Promise((ok) => setTimeout(ok));
+    return id === ultima;
+  };
+  try {
+    const lista = await red;
+    if (id !== ultima) return;
+    if (desde) {
+      const { sentidos, ...etapa } = lista.calcular(desde, hasta);
+      return postMessage({ id, etapa });
+    }
+    if (!lugares) return;
+    const plan = await planificar(lista, lugares, volver, tiempos, avanzar);
+    if (plan) postMessage({ id, plan });
+  } catch (e) {
+    postMessage({ id, error: e.message });
+  }
+};

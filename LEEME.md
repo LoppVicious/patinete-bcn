@@ -1,0 +1,68 @@
+# Ruta en patinete por Barcelona
+
+App web gratuita, sin servidor propio: calcula en el móvil la ruta más rápida en patinete (VMP) por vías permitidas.
+
+## Abrirla en este ordenador
+
+```powershell
+py -m http.server 8123 --directory web --bind 127.0.0.1
+```
+
+- App: http://localhost:8123
+- Con un repartidor simulado, 4 veces más rápido: http://localhost:8123/?simular=4
+- Mapa de revisión de las vías permitidas: http://localhost:8123/revision.html
+
+En el móvil el GPS, la pantalla encendida y la instalación solo funcionan desde una dirección `https`.
+
+## Actualizar los datos (cada trimestre, como los del Ayuntamiento)
+
+```powershell
+py generador/descargar.py
+```
+```powershell
+py generador/generar.py
+```
+```powershell
+py generador/empaquetar.py
+```
+
+`empaquetar.py` hace falta después de **cualquier** cambio en `web/`: sin él, los móviles siguen con la versión anterior.
+
+## Publicar en GitHub Pages
+
+Cada subida a `main` publica sola la carpeta `web/`. La primera vez, en este orden:
+
+```powershell
+gh repo create patinete-bcn --public --source . --push
+```
+```powershell
+gh api -X POST "repos/{owner}/{repo}/pages" -f build_type=workflow
+```
+```powershell
+gh workflow run publicar.yml
+```
+
+El repositorio tiene que ser público para que Pages sea gratis. La app queda en `https://TU-USUARIO.github.io/patinete-bcn/`.
+
+En el iPhone: ábrela en Safari, Compartir → Añadir a pantalla de inicio, y permite la ubicación.
+
+## Pruebas
+
+```powershell
+py -m unittest discover -s tests
+```
+```powershell
+node --test "tests/*.test.js"
+```
+
+## Qué hay en cada sitio
+
+- `generador/reglas.py`: qué vías se permiten y por qué artículo. Ante la duda, se excluye.
+- `web/ruta.js`: el cálculo de rutas. Los tiempos por semáforo, giro y bajada son estimaciones (`AJUSTES` aquí y `SEGUNDOS_SEMAFORO` en `generar.py`).
+- `web/orden.js`: orden de las paradas. `web/seguir.js` y `web/navegar.js`: navegación con GPS.
+
+## Datos
+
+© OpenStreetMap (ODbL) · Ajuntament de Barcelona, Open Data BCN (CC BY 4.0) · CartoCiudad, IGN · Photon · Mapa base OpenFreeMap.
+
+Es una ayuda, no una garantía legal: en la calle mandan las señales.

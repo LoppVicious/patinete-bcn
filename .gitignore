@@ -1,0 +1,5 @@
+# Se descargan con generador/descargar.py
+datos/
+!web/datos/
+__pycache__/
+.claude/

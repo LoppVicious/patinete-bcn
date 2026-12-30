@@ -1,0 +1,13 @@
+{
+  "name": "Ruta en patinete por Barcelona",
+  "short_name": "Patinete BCN",
+  "lang": "es",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f5f5f3",
+  "theme_color": "#f5f5f3",
+  "icons": [
+    { "src": "iconos/192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "iconos/512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f5f3">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Patinete BCN">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://tiles.openfreemap.org https://www.cartociudad.es https://photon.komoot.io">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="iconos/192.png">
+<link rel="apple-touch-icon" href="iconos/180.png">
+<title>Ruta en patinete por Barcelona</title>
+<link rel="stylesheet" href="lib/maplibre-gl.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="mapa"></div>
+<div id="arriba">
+  <form id="viaje" autocomplete="off">
+    <div class="campo" id="desde" hidden><i class="punto" aria-hidden="true"></i><input id="origen" type="search" aria-label="Salida" spellcheck="false" autocorrect="off" enterkeyhint="search" placeholder="¿Desde dónde sales?"></div>
+    <div class="campo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg><input id="parada" type="search" aria-label="Parada" spellcheck="false" autocorrect="off" enterkeyhint="search"></div>
+    <button type="button" id="invertir" hidden aria-label="Intercambiar salida y parada"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 19V5M4 9l4-4 4 4M16 5v14M12 15l4 4 4-4"/></svg></button>
+    <button type="submit" hidden></button>
+    <ul id="sugerencias" hidden></ul>
+  </form>
+  <p id="mensaje" role="status" hidden></p>
+</div>
+<section id="hoja" aria-label="Ruta" hidden>
+  <button type="button" id="asa" aria-expanded="false" aria-controls="detalle"><i></i><span id="cifras"><strong id="tiempo"></strong><span id="distancia"></span></span></button>
+  <p id="pie"></p>
+  <p id="aviso"></p>
+  <button type="button" id="iniciar" hidden>Iniciar</button>
+  <div id="detalle" hidden>
+    <ol id="paradas"></ol>
+    <label id="vuelta">Volver a la salida al terminar<input id="volver" type="checkbox"></label>
+    <p id="ahorro"></p>
+    <p id="notas"></p>
+    <details id="recorrido"><summary>Calle a calle</summary><ol id="pasos"></ol></details>
+    <button type="button" id="vaciar">Borrar la ruta</button>
+  </div>
+</section>
+<section id="guia" aria-label="Indicaciones">
+  <svg id="flecha" viewBox="0 0 24 24" aria-hidden="true"><path d=""/></svg>
+  <div><span id="lejos"></span><strong id="titulo" aria-live="polite"></strong><span id="via"></span></div>
+</section>
+<div id="limite" aria-label="Velocidad máxima" role="img"></div>
+<button type="button" id="centrar" hidden>Centrar</button>
+<button type="button" id="desviar" hidden>Simular desvío</button>
+<button type="button" id="cortado">Tramo cortado</button>
+<section id="tramo" role="dialog" aria-labelledby="tramo-nombre" hidden>
+  <p><strong id="tramo-nombre"></strong><span id="tramo-datos"></span></p>
+  <div id="tramo-marcar">
+    <button type="button" id="marcar-cortado">Está cortado</button>
+    <button type="button" id="marcar-mal">No se puede circular</button>
+  </div>
+  <button type="button" id="quitar-marca">Quitar la marca</button>
+  <button type="button" id="cancelar-tramo">Cancelar</button>
+</section>
+<section id="barra" aria-label="Navegación">
+  <button type="button" id="salir" aria-label="Salir de la navegación">×</button>
+  <p><strong id="queda"></strong> <span id="quedan"></span><span id="hacia"></span></p>
+  <button type="button" id="siguiente">Entregado</button>
+</section>
+<script src="lib/maplibre-gl.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

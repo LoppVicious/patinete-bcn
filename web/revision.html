@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vías permitidas para patinete en Barcelona</title>
+<link rel="stylesheet" href="lib/maplibre-gl.css">
+<style>
+  :root { font: 15px/1.4 system-ui, sans-serif; color: #1c2430; }
+  body { margin: 0; }
+  #mapa { position: fixed; inset: 0; }
+  #panel { position: fixed; top: 10px; left: 10px; width: min(310px, calc(100vw - 72px)); max-height: calc(100dvh - 60px);
+    overflow: auto; background: #fff; border-radius: 10px; box-shadow: 0 2px 12px #0004; box-sizing: border-box; }
+  summary { padding: 12px 14px; font-weight: 650; cursor: pointer; }
+  .cuerpo { padding: 0 14px 14px; }
+  label { display: flex; align-items: center; gap: 9px; min-height: 36px; }
+  label input { width: 18px; height: 18px; margin: 0; flex: none; }
+  label i { width: 22px; height: 5px; border-radius: 3px; flex: none; }
+  label output { margin-left: auto; color: #566; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  select { width: 100%; font: inherit; padding: 9px; border: 1px solid #aab; border-radius: 7px; background: #fff; }
+  .campo { display: block; font-weight: 600; margin: 12px 0 5px; }
+  p { margin: 8px 0; } .nota { color: #566; font-size: 13px; }
+  .maplibregl-popup-content { font: 15px/1.4 system-ui, sans-serif; padding: 14px 32px 12px 14px; }
+  .maplibregl-popup-content a { display: inline-block; padding: 6px 12px 6px 0; }
+</style>
+</head>
+<body>
+<div id="mapa"></div>
+<details id="panel" open>
+  <summary>Vías permitidas para patinete</summary>
+  <div class="cuerpo">
+    <div id="tipos"></div>
+    <label class="campo" for="aviso">Mostrar solo</label>
+    <select id="aviso"><option value="">Todos los tramos</option></select>
+    <p class="nota">Acércate para ver las flechas de sentido único. Toca un tramo para ver el motivo.</p>
+    <p class="nota" id="estado" role="status">Cargando tramos…</p>
+  </div>
+</details>
+<script src="lib/maplibre-gl.js"></script>
+<script src="mapa.js"></script>
+</body>
+</html>

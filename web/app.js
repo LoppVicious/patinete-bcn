@@ -1,0 +1,434 @@
+import { buscar } from "./buscador.js";
+import { estiloMapa } from "./estilo-mapa.js";
+import { crearNavegacion } from "./navegar.js";
+import { MAX_PARADAS } from "./orden.js";
+
+const $ = (id) => document.getElementById(id);
+const crear = (etiqueta, props = {}) => Object.assign(document.createElement(etiqueta), props);
+const TIPOS = { bici: "Carril bici", bici_acera: "Carril bici junto a peatones", peatonal: "Calle peatonal", calle20: "Calle sin nombre", calle30: "Calle sin nombre" };
+let salida = null, paradas = []; // { nombre, punto: [lon, lat] }; las paradas, tal como se añadieron
+let marcas = [], peticion = 0, etapasListas = null;
+const rapidez = new URLSearchParams(location.search).get("simular");
+const simulador = rapidez === null ? null : (await import("./simulador.js")).simular(Number(rapidez) || 1);
+
+const duracion = (s) => {
+  const m = Math.max(1, Math.round(s / 60));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ""}`.trim();
+};
+const metros = (m) => m < 1000 ? `${m < 20 ? Math.round(m) : Math.round(m / 10) * 10} m`
+  : `${(m / 1000).toLocaleString("es", { maximumFractionDigits: 1 })} km`;
+
+const mapa = new maplibregl.Map({
+  container: "mapa", style: await estiloMapa(), center: [2.166, 41.395], zoom: 12.6, minZoom: 10, pitchWithRotate: false, touchPitch: false,
+  attributionControl: false,
+});
+mapa.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Ajuntament de Barcelona · CartoCiudad (IGN) · Photon" }), "bottom-left");
+const brujula = new maplibregl.NavigationControl({ showZoom: false });
+mapa.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true, fitBoundsOptions: { maxZoom: 16 } }), "bottom-right");
+mapa.addControl(brujula, "bottom-right");
+const girar = () => brujula._container.classList.toggle("norte", Math.abs(mapa.getBearing()) < 1);
+brujula._container.classList.add("brujula");
+mapa.on("rotate", girar);
+girar();
+// Los créditos se ven al abrir y luego quedan plegados en su botón.
+const plegarCreditos = () => document.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+setTimeout(plegarCreditos, 5000);
+const medir = () => document.documentElement.style.setProperty("--hoja", $("hoja").hidden ? "env(safe-area-inset-bottom)" : `${$("hoja").offsetHeight}px`);
+new ResizeObserver(medir).observe($("hoja"));
+const vacio = { type: "FeatureCollection", features: [] };
+const cargado = new Promise((ok) => mapa.once("load", () => {
+  mapa.addSource("ruta", { type: "geojson", data: vacio });
+  // Por debajo de los nombres de las calles, para que se sigan leyendo.
+  const nombres = mapa.getStyle().layers.find((l) => l.type === "symbol" && /name/.test(l.id) && !/^water/.test(l.id))?.id;
+  const capa = (id, filtro, paint) => mapa.addLayer({ id, type: "line", source: "ruta", filter: filtro, layout: { "line-cap": "round", "line-join": "round" },
+    paint: { ...paint, "line-opacity": ["case", ["get", "luego"], 0.3, 1] } }, nombres);
+  const grueso = (a, b) => ["interpolate", ["linear"], ["zoom"], 12, a, 17, b];
+  capa("borde", ["!", ["get", "pie"]], { "line-color": "#0d47b5", "line-width": grueso(7, 13) });
+  capa("rodar", ["!", ["get", "pie"]], { "line-color": "#2f7bff", "line-width": grueso(5, 10) });
+  capa("andar", ["get", "pie"], { "line-color": "#e06c00", "line-width": grueso(5, 8), "line-dasharray": [0, 1.6] });
+  // Tramos marcados y el que se está eligiendo, por encima de la ruta.
+  mapa.addSource("marcados", { type: "geojson", data: vacio });
+  mapa.addLayer({ id: "marcados", type: "line", source: "marcados", layout: { "line-cap": "butt", "line-join": "round" },
+    paint: { "line-color": "#d93025", "line-width": grueso(3, 9), "line-dasharray": ["case", ["get", "elegido"], ["literal", [1, 0]], ["literal", [1, 0.6]]] } }, nombres);
+  ok();
+}));
+
+const trabajador = new Worker("trabajador.js", { type: "module" });
+trabajador.onerror = () => decir("No se ha podido iniciar el cálculo de rutas. Recarga la página.", true);
+trabajador.onmessage = ({ data }) => {
+  if (data.fallo) decir(data.fallo, true);
+  else if (data.lista) return;
+  else if (data.perdidas) avisar(data.perdidas.length === 1 ? "Un tramo marcado ya no coincide con el mapa." : `${data.perdidas.length} tramos marcados ya no coinciden con el mapa.`);
+  else if ("tramo" in data) elegirTramo(data.tramo);
+  else if (data.id !== peticion) return;
+  else if (nuevaEtapa?.id === data.id) {
+    if (data.etapa) nuevaEtapa.bien(data.etapa); else nuevaEtapa.mal(new Error(data.error));
+    nuevaEtapa = null;
+  } else if (data.error) { sinRuta(); decir(data.error, true); }
+  else if (data.plan) pintar(data.plan);
+  else if (data.total > 3 && data.hechos < data.total) decir(`Buscando el mejor orden… ${data.hechos} de ${data.total}`);
+};
+
+// Durante la navegación solo se recalcula la etapa en curso: el orden de las paradas no cambia en marcha.
+let nuevaEtapa = null;
+const pedirEtapa = (desde, hasta) => new Promise((bien, mal) => {
+  nuevaEtapa?.mal(new Error("Se ha pedido otra ruta."));
+  nuevaEtapa = { bien, mal, id: ++peticion };
+  trabajador.postMessage({ id: peticion, desde, hasta });
+});
+const dibujar = (tramos) => mapa.getSource("ruta").setData({ type: "FeatureCollection", features: tramos.map((t) => ({
+  type: "Feature", properties: { pie: t.pie, luego: Boolean(t.luego) }, geometry: { type: "LineString", coordinates: t.linea } })) });
+
+let callar;
+function decir(texto, error = false) {
+  clearTimeout(callar);
+  $("mensaje").hidden = !texto;
+  $("mensaje").textContent = texto;
+  $("mensaje").classList.toggle("error", error);
+}
+function avisar(texto) { decir(texto); callar = setTimeout(decir, 4000, ""); }
+
+function sinRuta() {
+  cargado.then(() => mapa.getSource("ruta").setData(vacio));
+  $("hoja").classList.remove("pendiente");
+  $("recorrido").hidden = $("iniciar").hidden = true;
+  etapasListas = null;
+  for (const id of ["pie", "aviso", "ahorro", "notas", "distancia"]) $(id).textContent = "";
+  $("tiempo").textContent = paradas.length === 1 ? "1 parada" : `${paradas.length} paradas`;
+}
+function desplegar(si) {
+  $("detalle").hidden = !si;
+  $("asa").setAttribute("aria-expanded", si);
+  if (!si) $("hoja").scrollTop = 0;
+}
+
+function marcar(l, texto) {
+  if (texto === undefined) return new maplibregl.Marker({ element: crear("div", { className: "salida" }) }).setLngLat(l.punto).addTo(mapa);
+  return new maplibregl.Marker({ element: crear("div", { className: "numero", textContent: texto }) }).setLngLat(l.punto).addTo(mapa);
+}
+
+// Lista y marcas. `orden`: índices de las paradas y segundos hasta llegar a cada una; sin él, aún por ordenar.
+function listar(orden) {
+  marcas.forEach((m) => m.remove());
+  marcas = salida ? [marcar(salida)] : [];
+  $("paradas").replaceChildren(...(orden ?? paradas.map((_, i) => ({ i }))).map(({ i, s, numero: puesto }, n) => {
+    const p = paradas[i], numero = orden ? String(puesto ?? n + 1) : "·", li = crear("li");
+    marcas.push(marcar(p, numero));
+    const ir = crear("button", { type: "button", className: "ir", textContent: p.nombre });
+    if (s !== undefined) ir.append(crear("small", { textContent: `Llegas a los ${duracion(s)}` }));
+    ir.onclick = () => mapa.easeTo({ center: p.punto, zoom: 16 });
+    const quitar = crear("button", { type: "button", className: "quitar", textContent: "×" });
+    quitar.setAttribute("aria-label", `Quitar ${p.nombre}`);
+    quitar.onclick = () => { paradas = paradas.filter((x) => x !== p); calcular(); };
+    li.append(crear("span", { className: "numero", textContent: numero }), ir, quitar);
+    return li;
+  }));
+  $("hoja").hidden = !paradas.length;
+  if (!paradas.length) desplegar(false);
+  medir();
+  $("desde").hidden = !salida && !paradas.length;
+  $("parada").placeholder = paradas.length ? "Añadir otra parada" : "¿A dónde vas?";
+  $("invertir").hidden = !(salida && paradas.length === 1);
+}
+
+function salirDe(l) {
+  salida = l;
+  $("origen").value = l?.nombre ?? "";
+  calcular();
+}
+
+function añadir(l) {
+  $("parada").value = "";
+  if (paradas.some((p) => p.punto.join() === l.punto.join())) return avisar("Esa parada ya está en la lista.");
+  if (paradas.length === MAX_PARADAS) return avisar(`Como máximo, ${MAX_PARADAS} paradas. Quita alguna para añadir otra.`);
+  paradas = [...paradas, l];
+  calcular();
+}
+
+function calcular() {
+  peticion++;
+  nuevaEtapa = null;
+  listar();
+  guardar();
+  etapasListas = null;
+  $("iniciar").hidden = true;
+  const lista = salida && paradas.length > 0;
+  // Sin lugares, el mensaje solo sirve para que abandone el cálculo anterior.
+  trabajador.postMessage({ id: peticion, lugares: lista ? [salida, ...paradas] : null, volver: $("volver").checked });
+  decir("");
+  if (!lista) {
+    sinRuta();
+    if (salida || paradas.length) mapa.easeTo({ center: (salida ?? paradas.at(-1)).punto, zoom: Math.max(mapa.getZoom(), 14) });
+    return;
+  }
+  // La ruta anterior sigue a la vista, atenuada, hasta tener la nueva.
+  if ($("distancia").textContent) $("hoja").classList.add("pendiente");
+  callar = setTimeout(decir, 400, "Calculando la ruta…");
+}
+$("volver").onchange = calcular;
+
+async function pintar({ etapas, ahorro }) {
+  const pedida = peticion;
+  await cargado;
+  if (pedida !== peticion) return;
+  const tramos = etapas.flatMap((e) => e.tramos), suma = (l, c) => l.reduce((n, x) => n + x[c], 0);
+  const nombre = (e) => e.hasta ? paradas[e.hasta - 1].nombre : "Vuelta a la salida";
+  dibujar(tramos);
+  etapasListas = etapas.map((e) => ({ ...e, nombre: nombre(e), lugar: e.hasta ? paradas[e.hasta - 1] : null, punto: (e.hasta ? paradas[e.hasta - 1] : salida).punto }));
+
+  let reloj = 0;
+  const llegadas = etapas.map((e) => ({ i: e.hasta - 1, s: reloj += e.segundos }));
+  listar(llegadas.filter((l) => l.i >= 0));
+  $("tiempo").textContent = duracion(reloj);
+  $("distancia").textContent = metros(suma(etapas, "metros"));
+  $("ahorro").textContent = ahorro >= 60 ? `Ahorras ${duracion(ahorro)} frente al orden en que las añadiste.` : "";
+  const pie = tramos.filter((t) => t.pie && t.m >= 15);
+  $("pie").textContent = pie.length ? `${metros(suma(pie, "m"))} a pie empujando, en ${pie.length} ${pie.length === 1 ? "trozo" : "trozos"}` : "";
+  const avisos = [], notas = paradas.length > 1 ? ["Los tiempos no incluyen lo que tardes en cada entrega."] : [];
+  if (etapas[0].piePrincipio > 150) avisos.push(`Desde la salida no se puede circular: anda ${metros(etapas[0].piePrincipio)} hasta empezar.`);
+  for (const e of etapas) if (e.pieFinal > 150) {
+    const ultima = e.tramos.filter((t) => !t.pie).at(-1);
+    avisos.push(`${e.hasta ? `A «${nombre(e)}»` : "A la salida, a la vuelta,"} no se puede llegar circulando: baja en ${ultima.nombre || "el punto marcado"} y anda ${metros(e.pieFinal)}.`);
+  }
+  if (tramos.some((t) => t.tipo === "peatonal")) notas.push("Pasa por calles peatonales: 10 km/h como máximo y prioridad al peatón.");
+  $("aviso").textContent = avisos.join(" ");
+  $("notas").textContent = notas.join(" ");
+
+  $("pasos").replaceChildren(...etapas.flatMap((e, n) => {
+    const titulo = crear("li");
+    titulo.append(crear("h3", { textContent: e.hasta ? `${n + 1}. ${nombre(e)}` : nombre(e) }));
+    return [titulo, ...pasos(e.tramos)];
+  }));
+  decir("");
+  $("hoja").classList.remove("pendiente");
+  $("recorrido").hidden = $("iniciar").hidden = false;
+  plegarCreditos();
+  const caja = new maplibregl.LngLatBounds();
+  for (const l of [salida, ...paradas]) caja.extend(l.punto);
+  for (const t of tramos) for (const p of t.linea) caja.extend(p);
+  const ancho = innerWidth >= 700;
+  mapa.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+  mapa.fitBounds(caja, { maxZoom: 17, bearing: 0, pitch: 0, padding: ancho ? { top: 40, right: 60, bottom: 40, left: 450 }
+    : { top: $("arriba").offsetHeight + 45, right: 45, bottom: $("hoja").offsetHeight + 35, left: 45 } });
+}
+
+function pasos(tramos) {
+  const grupos = [];
+  for (const t of tramos) {
+    const nombre = t.pie ? "A pie, empujando el patinete" : t.nombre || TIPOS[t.tipo], g = grupos.at(-1);
+    if (g?.nombre === nombre) g.m += t.m;
+    else if (t.m >= 5 || t.pie) grupos.push({ nombre, pie: t.pie, m: t.m, punto: t.linea[0] });
+  }
+  return grupos.map((g) => {
+    const b = crear("button", { type: "button", className: g.pie ? "pie" : "" });
+    b.append(crear("span", { textContent: g.nombre }), crear("small", { textContent: metros(g.m) }));
+    b.onclick = () => mapa.easeTo({ center: g.punto, zoom: 17 });
+    const li = crear("li");
+    li.append(b);
+    return li;
+  });
+}
+
+// --- Buscador ---
+let espera, corte, activo;
+function cerrar() { clearTimeout(espera); corte?.abort(); $("sugerencias").hidden = true; }
+const nota = (texto) => { $("sugerencias").replaceChildren(crear("p", { textContent: texto })); $("sugerencias").hidden = false; };
+
+async function sugerir(cual) {
+  const texto = $(cual).value.trim();
+  corte?.abort();
+  corte = new AbortController();
+  const { signal } = corte;
+  nota("Buscando…");
+  try {
+    const lista = await buscar(texto, signal);
+    if (!lista.length) return nota("Sin resultados en Barcelona. Prueba con calle y número.");
+    $("sugerencias").replaceChildren(...lista.map((l) => {
+      const b = crear("button", { type: "button", textContent: l.nombre });
+      b.append(crear("small", { textContent: l.detalle }));
+      b.onclick = () => { cerrar(); elegir(cual, l); };
+      const li = crear("li");
+      li.append(b);
+      return li;
+    }));
+  } catch (e) {
+    if (!signal.aborted) nota(e.message);
+  }
+}
+function elegir(cual, l) {
+  document.activeElement?.blur();
+  if (cual === "origen") salirDe(l); else añadir(l);
+  if (!salida) salirDeAqui(); else if (!paradas.length) $("parada").focus();
+}
+for (const cual of ["origen", "parada"]) {
+  $(cual).onfocus = () => { activo = cual; $(cual).select(); };
+  $(cual).oninput = () => {
+    cerrar();
+    activo = cual;
+    if (cual === "origen" && salida) { const texto = $(cual).value; salirDe(null); $(cual).value = texto; }
+    if ($(cual).value.trim().length >= 4) espera = setTimeout(sugerir, 450, cual);
+  };
+}
+$("viaje").onsubmit = (e) => {
+  e.preventDefault();
+  const primera = $("sugerencias").querySelector("button");
+  if (!$("sugerencias").hidden && primera) primera.click();
+  else if (activo && !(activo === "origen" && salida) && $(activo).value.trim().length >= 3) { clearTimeout(espera); sugerir(activo); }
+};
+$("invertir").onclick = () => {
+  cerrar();
+  const [antes] = paradas;
+  paradas = [salida];
+  salirDe(antes);
+};
+
+// --- Ubicación y navegación ---
+// Sin salida elegida se sale de donde estés; si no se puede saber, se escribe.
+function salirDeAqui() {
+  const escribir = () => { if (!salida && paradas.length) { decir("Escribe desde dónde sales."); $("origen").focus(); } };
+  if (!navigator.geolocation) return escribir();
+  decir("Buscando tu ubicación…");
+  navigator.geolocation.getCurrentPosition(({ coords: c }) => {
+    if (!salida && paradas.length && !$("origen").value) salirDe({ nombre: "Tu ubicación", punto: [c.longitude, c.latitude] });
+  }, escribir, { enableHighAccuracy: true, maximumAge: 15000, timeout: 8000 });
+}
+
+const navegacion = crearNavegacion({
+  mapa, dibujar, pedirEtapa, avisar, metros, duracion, simulador,
+  alEntregar(l) {
+    paradas = paradas.filter((p) => p !== l);
+    guardar();
+    listar(etapasListas.map((e, k) => ({ i: paradas.indexOf(e.lugar), numero: k + 1 })).filter((e) => e.i >= 0));
+  },
+  alTerminar(punto, completo) {
+    // Si queda reparto, se sigue desde donde estás, salvo que haya que volver a la salida.
+    if (completo) { paradas = []; salirDe(null); avisar("Reparto terminado."); }
+    else if (punto && !$("volver").checked) salirDe({ nombre: "Tu ubicación", punto });
+    else calcular();
+  },
+});
+$("iniciar").onclick = () => {
+  if (!etapasListas) return;
+  cerrar();
+  document.activeElement?.blur();
+  desplegar(false);
+  globo?.remove();
+  cerrarTramo();
+  navegacion.empezar(etapasListas);
+};
+$("desviar").hidden = !simulador;
+$("desviar").onclick = () => simulador.desviar();
+
+// La lista sobrevive a una recarga de la pestaña, pero no se queda en el móvil al cerrarla.
+function guardar() {
+  try { sessionStorage.setItem("reparto", JSON.stringify({ salida, paradas, volver: $("volver").checked })); } catch { /* sin almacenamiento */ }
+}
+function recuperar() {
+  try {
+    const r = JSON.parse(sessionStorage.getItem("reparto"));
+    if (!r?.paradas.length) return;
+    paradas = r.paradas;
+    $("volver").checked = r.volver;
+    salirDe(r.salida);
+  } catch { /* nada que recuperar */ }
+}
+
+// --- Tramos marcados ---
+// Se guardan en este dispositivo: solo la calle y el motivo, nunca direcciones de clientes.
+let marcados = [], elegido = null;
+try { const l = JSON.parse(localStorage.getItem("tramos-marcados")); if (Array.isArray(l)) marcados = l; } catch { /* sin almacenamiento */ }
+const pintarMarcados = () => cargado.then(() => mapa.getSource("marcados").setData({ type: "FeatureCollection",
+  features: [...marcados, ...(elegido ? [{ ...elegido, elegido: true }] : [])].map((m) => ({
+    type: "Feature", properties: { clave: m.clave, elegido: Boolean(m.elegido) }, geometry: { type: "LineString", coordinates: m.linea } })) }));
+
+function elegirTramo(t) {
+  if (!t) return avisar("Aquí no hay ningún tramo por el que circular.");
+  const marca = marcados.find((m) => m.clave === t.clave);
+  elegido = t;
+  $("tramo-nombre").textContent = t.nombre || TIPOS[t.tipo];
+  $("tramo-datos").textContent = marca ? `${marca.cortada ? "Marcado como cortado" : "Marcado: no se puede circular"} el ${new Date(marca.fecha).toLocaleDateString("es")}`
+    : `${metros(t.metros)}, entre dos cruces. La ruta lo evitará.`;
+  $("tramo-marcar").hidden = Boolean(marca);
+  $("quitar-marca").hidden = !marca;
+  $("tramo").hidden = false;
+  pintarMarcados();
+}
+function cerrarTramo() {
+  elegido = null;
+  $("tramo").hidden = true;
+  pintarMarcados();
+}
+function cambiarMarcados(lista) {
+  marcados = lista;
+  try { localStorage.setItem("tramos-marcados", JSON.stringify(marcados)); } catch { avisar("No se ha podido guardar: la marca se perderá al cerrar."); }
+  trabajador.postMessage({ marcas: marcados });
+  cerrarTramo();
+  if (navegacion.activa) navegacion.rehacer(); else if (paradas.length) calcular();
+}
+const marcarTramo = (cortada) => {
+  const { clave, nombre, tipo, metros: m, linea } = elegido;
+  cambiarMarcados([...marcados, { clave, nombre, tipo, metros: m, linea, cortada, fecha: Date.now() }]);
+};
+$("marcar-cortado").onclick = () => marcarTramo(true);
+$("marcar-mal").onclick = () => marcarTramo(false);
+$("quitar-marca").onclick = () => cambiarMarcados(marcados.filter((m) => m.clave !== elegido.clave));
+$("cancelar-tramo").onclick = cerrarTramo;
+$("cortado").onclick = () => {
+  const p = navegacion.delante();
+  if (p) trabajador.postMessage({ tramoEn: p }); else avisar("Aún no hay señal GPS.");
+};
+if (marcados.length) { trabajador.postMessage({ marcas: marcados }); pintarMarcados(); }
+
+$("vaciar").onclick = () => { paradas = []; salirDe(null); };
+
+// Panel: se abre tocando la cabecera o arrastrándola.
+let agarre = null, arrastrado = false;
+$("asa").onpointerdown = (e) => { agarre = e.clientY; arrastrado = false; $("asa").setPointerCapture(e.pointerId); };
+$("asa").onpointerup = (e) => {
+  const d = e.clientY - agarre;
+  if (Math.abs(d) > 20) { arrastrado = true; desplegar(d < 0); }
+};
+$("asa").onclick = () => { if (!arrastrado) desplegar($("detalle").hidden); arrastrado = false; };
+
+mapa.on("click", (e) => {
+  if (pulsado) { pulsado = false; return; }
+  globo?.remove();
+  cerrar();
+  document.activeElement?.blur();
+  const { x, y } = e.point;
+  const [marca] = mapa.getLayer("marcados") ? mapa.queryRenderedFeatures([[x - 12, y - 12], [x + 12, y + 12]], { layers: ["marcados"] }) : [];
+  if (marca && !elegido) elegirTramo(marcados.find((m) => m.clave === marca.properties.clave));
+});
+
+// Mantener pulsado el mapa (o clic derecho) para elegir un punto.
+let pulsacion, pulsado = false; // pulsado: el menú acaba de salir y al levantar el dedo no debe cerrarse
+const soltar = () => clearTimeout(pulsacion);
+mapa.on("touchstart", (e) => {
+  soltar();
+  pulsado = false;
+  if (e.points.length === 1) pulsacion = setTimeout(() => { pulsado = true; elegirPunto(e.lngLat); }, 500);
+});
+for (const t of ["touchend", "touchcancel", "touchmove", "movestart"]) mapa.on(t, soltar);
+mapa.on("contextmenu", (e) => { soltar(); elegirPunto(e.lngLat); });
+
+let globo;
+function elegirPunto(punto) {
+  if (navegacion.activa) return;
+  cerrar();
+  globo?.remove();
+  const caja = crear("div");
+  globo = new maplibregl.Popup({ closeButton: false, closeOnClick: false, maxWidth: "none" }).setLngLat(punto).setDOMContent(caja).addTo(mapa);
+  for (const [cual, texto] of [["origen", "Salir de aquí"], ["parada", "Añadir parada"]]) {
+    const b = crear("button", { type: "button", textContent: texto });
+    b.onclick = () => { globo.remove(); elegir(cual, { nombre: "Punto del mapa", punto: punto.toArray() }); };
+    caja.append(b);
+  }
+  const b = crear("button", { type: "button", textContent: "Marcar tramo cortado o mal" });
+  b.onclick = () => { globo.remove(); trabajador.postMessage({ tramoEn: punto.toArray() }); };
+  caja.append(b);
+}
+listar();
+recuperar();
+
+// Instalable y utilizable sin conexión. En local no se activa, para no servir código antiguo mientras se desarrolla.
+if ("serviceWorker" in navigator && (location.protocol === "https:" || new URLSearchParams(location.search).has("sw"))) navigator.serviceWorker.register("sw.js");
