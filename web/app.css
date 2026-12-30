@@ -23,7 +23,7 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 #paradas li:only-child .coger { cursor: default; } #paradas li:only-child .coger i { visibility: hidden; }
 #paradas .cogida { position: relative; z-index: 1; border-radius: 12px; box-shadow: 0 2px 12px #0004; } .cogida .coger { cursor: grabbing; }
 .moviendo li:not(.cogida) { transition: transform .15s; }
-#mejorar { width: 100%; min-height: 46px; padding: 0 18px 0 56px; border-top: 1px solid var(--linea); color: var(--azul); font-weight: 500; }
+#mejorar { width: 100%; min-height: 46px; padding: 8px 18px 10px 56px; line-height: 1.3; border-top: 1px solid var(--linea); color: var(--azul); font-weight: 500; }
 #viaje.breve :is(#paradas, #mejorar), #viaje.buscando :is(.campo:not(.activo), #mejorar, #invertir) { display: none; }
 #viaje svg { flex: none; width: 24px; height: 24px; fill: none; stroke: var(--gris); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .campo .punto { flex: none; width: 14px; height: 14px; margin: 0 5px; border: 4px solid var(--azul); border-radius: 50%; }

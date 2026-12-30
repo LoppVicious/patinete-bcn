@@ -189,6 +189,19 @@ class Sentidos(unittest.TestCase):
         self.assertFalse(c("footway", Municipal(amb="acera"), bicycle="no").permitido)
         self.assertFalse(c("pedestrian", amb, name="Rambla de Catalunya").permitido)
 
+    def test_carril_bici_cerrado_a_vehiculos(self):
+        for k in ("vehicle", "access"):
+            self.assertEqual(v(c("cycleway", bicycle="designated", surface="asphalt", **{k: "no"})), (25, 25))
+            self.assertFalse(c("cycleway", **{k: "no"}).permitido)
+            self.assertFalse(c("residential", maxspeed="30", bicycle="designated", **{k: "no"}).permitido)
+
+    def test_calle30_del_amb_con_motor_restringido_fuera_de_barcelona(self):
+        fuera = NORMAS["08077"]
+        amb = Municipal(amb="calle30")
+        self.assertEqual(v(c("residential", amb, norma=fuera, motor_vehicle="private")), (10, 10))
+        self.assertFalse(c("residential", amb, norma=fuera, motor_vehicle="no").permitido)
+        self.assertFalse(c("residential", Municipal(amb="convivencia"), norma=fuera, motor_vehicle="private").permitido)
+
 
 if __name__ == "__main__":
     unittest.main()

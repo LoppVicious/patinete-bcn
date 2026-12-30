@@ -4,8 +4,8 @@ import { Red } from "./ruta.js";
 const red = fetch("datos/red.json").then((r) => {
   if (!r.ok) throw new Error();
   return r.json();
-}).then((d) => new Red(d));
-red.then(() => postMessage({ lista: true }), () => postMessage({ fallo: "No se ha podido cargar la red de calles. Recarga la página." }));
+}).then((d) => new Red(d)).catch(() => { throw new Error("No se ha podido cargar la red de calles. Recarga la página."); });
+red.then(() => postMessage({ lista: true }), (e) => postMessage({ fallo: e.message }));
 
 const tiempos = new Map();
 let ultima = 0;

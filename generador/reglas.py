@@ -121,7 +121,8 @@ def _acceso_vetado(t):
     if t.get("bicycle") in ("no", "private", "dismount"):
         return "Prohibido a bicicletas en OSM; no consta permiso para VMP"
     general = t.get("vehicle") or t.get("access")
-    if general in ACCESO_NO:
+    # Un carril bici cerrado a los vehículos pero con permiso expreso para bicis es un carril bici normal (p. ej. Numància).
+    if general in ACCESO_NO and not (t["highway"] == "cycleway" and t.get("bicycle") in ("yes", "designated")):
         return "Acceso privado o restringido"
     return None
 
@@ -285,7 +286,8 @@ def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
     cerrada = t.get("motor_vehicle") in MOTOR_NO or muni.vianants or muni.amb == "vianants"
     if calzada is None and (cerrada or t.get("lanes") == "1") and "designated" in (t.get("psv"), t.get("bus")):
         calzada, avisos = "Reservada al bus (OC 14 ter.2): no consta permiso para VMP", ()
-    if calzada is None and cerrada and not norma.peatonal:
+    # Si el AMB dice que es una calle 30, no es peatonal; con los motores del todo prohibidos, sigue la duda.
+    if calzada is None and cerrada and not norma.peatonal and (muni.amb != "calle30" or muni.vianants or t.get("motor_vehicle") == "no"):
         calzada, avisos = "Motor restringido: puede ser una calle peatonal, vedada a VMP en su municipio", ()
     if calzada is None and via in PRINCIPALES and not norma.basica:
         calzada, avisos = "Puede ser de la red básica de Cornellà, vedada a VMP (art. 12.2)", ()

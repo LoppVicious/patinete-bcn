@@ -15,7 +15,7 @@ const RECALCULAR_CADA = 8000, SIN_SENAL = 12000, RECENTRAR = 10000;
 export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, duracion, alEntregar, alTerminar, simulador }) {
   const puck = Object.assign(document.createElement("div"), { className: "yo" });
   const marca = new maplibregl.Marker({ element: puck, rotationAlignment: "map", pitchAlignment: "map" });
-  let etapas, n, g, vigilante, reloj, bloqueo, ultima, pidiendo, ultimoCalculo, centrado, vuelve, cuadro, vista, situado, seguro, activa = false;
+  let etapas, n, g, vigilante, reloj, bloqueo, ultima, pidiendo, ultimoCalculo, centrado, vuelve, cuadro, vista, situado, seguro, caducas, activa = false;
 
   // --- Pantalla encendida ---
   async function encender() {
@@ -29,6 +29,14 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
   }
   // El sistema la suelta al cambiar de aplicación: hay que volver a pedirla.
   document.addEventListener("visibilitychange", encender);
+
+  // El iPhone puede dejar muerto el GPS de una app instalada al volver a ella: se pide de nuevo.
+  function vigilar() {
+    if (!activa || document.hidden) return;
+    navigator.geolocation.clearWatch(vigilante);
+    vigilante = navigator.geolocation.watchPosition(lectura, fallo, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
+  }
+  document.addEventListener("visibilitychange", vigilar);
 
   // --- Movimiento suave entre lecturas del GPS ---
   function mover(punto, giro) {
@@ -149,6 +157,8 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
     ultimoCalculo = 0;
     empezarEtapa(etapas[n]);
     if (ultima) situar(ultima); else mostrar(g.estado());
+    // Las etapas que quedaban se calcularon antes de marcar el tramo y podrían pasar por él.
+    if (caducas && !pidiendo) recalcular(ultima?.punto ?? g.punto(0));
     centrar();
   }
   // Lejos del portal hace falta un segundo toque: con guantes es fácil darle sin querer y perder la parada.
@@ -191,20 +201,20 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
     // Cada etapa: la calculada, más { nombre, punto, lugar } de su destino.
     empezar(lista) {
       if (!navigator.geolocation) return avisar("Este navegador no da la ubicación.");
-      etapas = lista; n = 0; ultima = vista = pidiendo = null; situado = false; ultimoCalculo = 0; centrado = false;
+      etapas = lista; n = 0; ultima = vista = pidiendo = null; situado = caducas = false; ultimoCalculo = 0; centrado = false;
       activa = true;
       document.body.classList.add("navegando");
       $("centrar").hidden = true;
       empezarEtapa(etapas[0]);
       mostrar(g.estado());
-      vigilante = navigator.geolocation.watchPosition(lectura, fallo, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
+      vigilar();
       reloj = setInterval(() => { if (ultima && Date.now() - ultima.t > SIN_SENAL) avisar("Sin señal GPS. Buscando…"); }, 5000);
       encender();
     },
     // Lo que se ve cortado es la manzana que viene; si vas a pie, la calle a la que ibas a subir.
     delante() { return ultima ? g.proximoTramo() : null; },
     // Tras marcar un tramo, la ruta en curso ya no vale.
-    rehacer() { ultimoCalculo = 0; pidiendo = null; recalcular(ultima?.punto ?? g.punto(0)); },
+    rehacer() { caducas = true; ultimoCalculo = 0; pidiendo = null; recalcular(ultima?.punto ?? g.punto(0)); },
     get activa() { return activa; },
     get pantallaEncendida() { return Boolean(bloqueo && !bloqueo.released); },
   };

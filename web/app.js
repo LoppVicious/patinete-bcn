@@ -484,6 +484,8 @@ const navegacion = crearNavegacion({
   mapa, dibujar, pedirEtapa, avisar, metros, duracion, simulador,
   alEntregar(l) {
     paradas = paradas.filter((p) => p !== l);
+    // Si la página se recarga a medio reparto, se sigue desde la última entrega y no desde el principio.
+    if (l && !$("volver").checked) { salida = l; $("origen").value = l.nombre; }
     guardar();
     listar(new Map(etapasListas.map((e, k) => [e.lugar, { numero: k + 1 }])));
   },

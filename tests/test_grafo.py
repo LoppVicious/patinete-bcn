@@ -42,12 +42,14 @@ class Grafo(unittest.TestCase):
             t = self.vias[self.tabla[a[7]][0]]["tags"]
             aviso = f"way {self.tabla[a[7]][0]}: {t}"
             self.assertNotIn(t["highway"], FUERA, aviso)
-            self.assertNotIn(t.get("access"), ("no", "private", "psv"), aviso)
+            if not (t["highway"] == "cycleway" and t.get("bicycle") in ("yes", "designated")):
+                self.assertNotIn(t.get("access"), ("no", "private", "psv"), aviso)
             self.assertNotIn(t.get("bicycle"), ("no", "dismount"), aviso)
             self.assertNotEqual(t.get("small_electric_vehicle"), "no", aviso)
             if t["highway"] in ("footway", "path"):
                 self.assertTrue(t.get("bicycle") == "designated" or self.dice_amb(
-                    self.vias[self.tabla[a[7]][0]], "acera", ("carril", "acera"), 1), aviso)
+                    self.vias[self.tabla[a[7]][0]], "acera", ("carril", "acera"), 4 if t.get("bicycle") == "yes" else 1)
+                                or t.get("bicycle") == "yes" and self.dice_amb(self.vias[self.tabla[a[7]][0]], "carril", ("carril", "acera"), 4), aviso)
             elif t["highway"] not in ("cycleway", "pedestrian") and not self.carril(t):
                 if int(t.get("maxspeed", "30")) > 30:  # solo si el Ayuntamiento o el AMB lo contradicen justo ahí
                     if self.dice_amb(self.vias[self.tabla[a[7]][0]], "calzada", ("calle30", "convivencia")):

@@ -52,6 +52,17 @@ class Contraste(unittest.TestCase):
         self.assertEqual(tipo_amb(amb, "footway", [(0, 2), (100, 2)]), "")
         self.assertEqual(tipo_amb(amb, "footway", [(0, 52), (100, 52)]), "")
         self.assertEqual(tipo_amb(amb, "footway", [(0, 50), (100, 50)]), "acera")
+        # Acera que el AMB tiene por carril bici: hace falta que OSM admita bicis en ella.
+        self.assertEqual(tipo_amb(amb, "footway", [(0, 0), (100, 0)]), "")
+        self.assertEqual(tipo_amb(amb, "footway", [(0, 0), (100, 0)], bicis=True), "carril")
+        self.assertEqual(tipo_amb(amb, "footway", [(0, 3), (100, 3)], bicis=True), "carril")
+        self.assertEqual(tipo_amb(amb, "footway", [(0, 6), (100, 6)], bicis=True), "")
+
+    def test_amb_cambia_de_tipo_a_mitad(self):
+        mitad = lambda b: {"calzada": geo.Indice([("calle30", [[(0, 0), (50, 0)]]), (b, [[(50, 0), (100, 0)]])])}
+        self.assertEqual(tipo_amb(mitad("convivencia"), "residential", [(0, 0), (100, 0)]), "pacificada")
+        self.assertEqual(tipo_amb(mitad("otro"), "residential", [(0, 0), (100, 0)]), "")
+        self.assertEqual(tipo_amb(mitad("calle30"), "residential", [(0, 0), (100, 0)]), "calle30")
 
 
 if __name__ == "__main__":

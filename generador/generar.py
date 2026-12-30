@@ -23,14 +23,31 @@ def consta(indice, linea, radio=10):
     return bool(muestras) and sum(map(bool, muestras)) >= .7 * len(muestras)
 
 
-def tipo_amb(indices, via, linea):
-    """Tipo de calle que el AMB da a la vía en al menos el 70 % de su longitud; "" si no hay uno claro."""
-    clase = "calzada" if via in CALZADAS else {"pedestrian": "pedestrian", "cycleway": "carril"}.get(via, "acera")
+def _tipo_claro(indice, linea, radio):
+    """Tipo que acompaña a la línea en al menos el 70 % de su longitud; "" si no hay uno solo."""
+    muestras = indice.acompañan(linea, radio=radio, paso=15)
+    tipos = [{d for d, _ in m} for m in muestras]
+    claros = [tipo for tipo, n in Counter(x for m in tipos for x in m).items() if n >= .7 * len(tipos)]
+    if len(claros) == 1:
+        return claros[0]
+    # El AMB cambia de un tipo calmado a otro a mitad de la vía: vale el que menos afirma.
+    calmados = sum(bool(m) and m <= {"calle30", "convivencia", "pacificada"} for m in tipos)
+    return "pacificada" if tipos and calmados >= .7 * len(tipos) else ""
+
+
+def tipo_amb(indices, via, linea, bicis=False):
+    """Tipo de calle que el AMB da a la vía; "" si no hay uno claro. `bicis`: OSM las admite en ella."""
+    if via in CALZADAS:
+        return _tipo_claro(indices["calzada"], linea, 4)
+    if via in ("pedestrian", "cycleway"):
+        return _tipo_claro(indices["pedestrian" if via == "pedestrian" else "carril"], linea, 4)
     # El AMB partió de los trazados de OSM: en una acera se exige el mismo, porque el carril bici va a pocos metros.
-    muestras = indices[clase].acompañan(linea, radio=1 if clase == "acera" else 4, paso=15)
-    votos = Counter(tipo for m in muestras for tipo in {d for d, _ in m})
-    claros = [tipo for tipo, n in votos.items() if n >= .7 * len(muestras)]
-    return claros[0] if len(claros) == 1 else ""
+    tipo = _tipo_claro(indices["acera"], linea, 1)
+    # Algunas el AMB las tiene por carril bici: solo valen si OSM también admite bicis, porque otras ya no lo son.
+    # En ese caso no hay confusión posible y, si no coincide el trazado, basta con que pase cerca.
+    if not tipo and bicis:
+        tipo = next(filter(None, (_tipo_claro(indices[c], linea, r) for r in (1, 4) for c in ("acera", "carril"))), "")
+    return tipo
 
 
 def contraste(indice, linea):
@@ -229,7 +246,7 @@ def main():
         if via in CALZADAS or via == "pedestrian":
             muni = replace(contraste(calles30, linea), unica=consta(unicas, linea), vianants=consta(vianants, linea))
         if via not in VETADAS:
-            muni = replace(muni, amb=tipo_amb(amb, via, linea))
+            muni = replace(muni, amb=tipo_amb(amb, via, linea, t.get("bicycle") in ("yes", "designated")))
         paseo = False
         if via == "pedestrian" and "name" in t and t.get("area") != "yes":
             cerca = calzadas.acompañan(linea, radio=30, paso=15, al_lado=True)
