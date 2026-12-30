@@ -27,6 +27,8 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 #sugerencias small { display: block; color: var(--gris); font-size: 14px; }
 #sugerencias p { margin: 0; padding: 10px 18px 10px 56px; color: var(--gris); }
 #mensaje { width: fit-content; max-width: 100%; margin: 10px auto 0; padding: 9px 16px; border-radius: 20px; background: #fff; box-shadow: var(--sombra); font-size: 15px; pointer-events: auto; }
+#actualizar { display: block; min-height: 48px; margin: 10px auto 0; padding: 0 20px; border-radius: 24px; background: #fff; box-shadow: var(--sombra); pointer-events: auto; }
+#actualizar strong { color: var(--azul); font-weight: 600; } #actualizar:disabled { opacity: .5; }
 #mensaje.error { color: #b3261e; }
 
 /* Panel de la ruta */
@@ -62,7 +64,7 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 
 /* Navegación: textos grandes, para leer de un vistazo */
 body:not(.navegando) :is(#guia, #barra, #limite, #centrar, #desviar, #cortado) { display: none; }
-.navegando :is(#viaje, #hoja, .maplibregl-ctrl-bottom-right) { display: none !important; }
+.navegando :is(#viaje, #hoja, #actualizar, .maplibregl-ctrl-bottom-right) { display: none !important; }
 #guia { position: fixed; z-index: 2; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; max-width: 420px; display: flex; align-items: center; gap: 16px; min-height: 104px; padding: 14px 18px; border-radius: 26px; background: #134a9e; color: #fff; box-shadow: var(--sombra); }
 #guia svg { flex: none; width: 52px; height: 52px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 #guia span, #guia strong { display: block; } #lejos { font-size: 18px; } #titulo { font-size: 24px; line-height: 1.2; font-weight: 600; } #via { font-size: 17px; } #via:empty { display: none; }

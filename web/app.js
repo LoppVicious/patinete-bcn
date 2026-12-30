@@ -431,4 +431,19 @@ listar();
 recuperar();
 
 // Instalable y utilizable sin conexión. En local no se activa, para no servir código antiguo mientras se desarrolla.
-if ("serviceWorker" in navigator && (location.protocol === "https:" || new URLSearchParams(location.search).has("sw"))) navigator.serviceWorker.register("sw.js");
+if ("serviceWorker" in navigator && (location.protocol === "https:" || new URLSearchParams(location.search).has("sw"))) {
+  navigator.serviceWorker.register("sw.js").then((reg) => {
+    const mirar = () => { $("actualizar").hidden = !(reg.waiting && reg.active); };
+    const vigilar = () => { mirar(); reg.installing?.addEventListener("statechange", mirar); };
+    reg.addEventListener("updatefound", vigilar);
+    vigilar();
+    // En el móvil la app suele quedarse abierta de fondo: se mira si hay versión nueva cada vez que se vuelve a ella.
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => { /* sin conexión */ }); });
+    $("actualizar").onclick = () => {
+      if (!reg.waiting) return location.reload();
+      $("actualizar").disabled = true;
+      navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+      reg.waiting.postMessage("actualizar"); // el reparto sigue en sessionStorage tras la recarga
+    };
+  }, () => { /* sin conexión garantizada, pero la app funciona */ });
+}
