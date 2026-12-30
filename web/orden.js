@@ -37,28 +37,29 @@ export function duracion(t, orden, volver = false) {
 }
 
 // Orden óptimo y ruta de cada etapa. `lugares`: [salida, ...paradas], cada uno { nombre, punto }.
-// Con `fijo` se respeta el orden recibido y `ahorro` dice cuánto se ganaría con el óptimo.
+// Con `fijo` se respeta el orden recibido y `ahorro` dice cuánto se ganaría con el óptimo:
+// segundos `s`, metros de subida `alto` y el conjunto de los dos, `c`.
 // `tiempos` guarda lo ya calculado entre dos puntos, para que añadir una parada no repita el resto.
 // `avanzar(hechos, total)` se espera tras cada salida; si devuelve false, se abandona y devuelve null.
 export async function planificar(red, lugares, volver, tiempos, avanzar, fijo = false) {
   const fuera = lugares.find((l) => !red.cubre(l.punto));
   if (fuera) throw new Error(`«${fuera.nombre}» está fuera de la zona cubierta (Barcelona y municipios vecinos).`);
   const n = lugares.length - 1;
-  let orden = [1], ahorro = 0;
+  let orden = [1], ahorro = { s: 0, alto: 0, c: 0 };
   if (n > 1) {
     const clave = (i, j) => `${lugares[i].punto}|${lugares[j].punto}`;
     for (let i = 0; i <= n; i++) {
       const faltan = lugares.map((_, j) => j).filter((j) => j !== i && (j || volver) && !tiempos.has(clave(i, j)));
-      if (faltan.length) red.segundos(lugares[i].punto, faltan.map((j) => lugares[j].punto))
-        .forEach((s, k) => tiempos.set(clave(i, faltan[k]), s));
+      if (faltan.length) red.costes(lugares[i].punto, faltan.map((j) => lugares[j].punto))
+        .forEach((x, k) => tiempos.set(clave(i, faltan[k]), x));
       if (!await avanzar(i + 1, n + 1)) return null;
     }
-    const t = lugares.map((_, i) => lugares.map((_, j) => i === j ? 0 : tiempos.get(clave(i, j)) ?? Infinity));
-    const mejor = ordenar(t, volver);
+    const tabla = (que) => lugares.map((_, i) => lugares.map((_, j) => i === j ? 0 : tiempos.get(clave(i, j))?.[que] ?? Infinity));
+    const mejor = ordenar(tabla("c"), volver);
     if (!mejor) throw new Error("No hay ninguna ruta legal que pase por todas las paradas.");
-    const recibido = t.slice(1).map((_, i) => i + 1);
+    const recibido = lugares.slice(1).map((_, i) => i + 1);
     orden = fijo ? recibido : mejor.orden;
-    ahorro = duracion(t, recibido, volver) - mejor.segundos;
+    for (const que in ahorro) ahorro[que] = duracion(tabla(que), recibido, volver) - duracion(tabla(que), mejor.orden, volver);
   }
   const camino = [0, ...orden, ...(volver ? [0] : [])];
   const etapas = camino.slice(1).map((j, i) => {

@@ -10,6 +10,8 @@ import zipfile
 
 import certifi
 
+import alturas
+
 DATOS = pathlib.Path(__file__).resolve().parent.parent / "datos"
 # El almacén de Windows puede tener raíces caducadas; certifi trae las vigentes.
 TLS = ssl.create_default_context(cafile=certifi.where())
@@ -132,6 +134,7 @@ def main():
     leido = bajar_osm(CONSULTA, "osm.json", 100_000)
     bajar_osm(LUGARES, "lugares.json", 20_000)
     print(bajar_amb(), "vías del AMB")
+    alturas.descargar(pedir, DATOS / "alturas.bin")
     fechas = {"osm": leido["osm3s"]["timestamp_osm_base"], "censo": bajar_censo(), "overture": bajar_overture()}
 
     for conjunto, destino in (("carrers-30-bcn", "calles30"), ("carril-bici", "carril_bici"),

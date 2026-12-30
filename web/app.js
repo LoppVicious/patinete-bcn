@@ -23,7 +23,7 @@ const mapa = new maplibregl.Map({
   container: "mapa", style: await estiloMapa(), center: [2.166, 41.395], zoom: 12.6, minZoom: 10, pitchWithRotate: false, touchPitch: false,
   attributionControl: false,
 });
-mapa.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Ajuntament de Barcelona · AMB · Overture Maps · CartoCiudad (IGN) · Photon" }), "bottom-left");
+mapa.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Ajuntament de Barcelona · AMB · Overture Maps · CartoCiudad y alturas (IGN) · Photon" }), "bottom-left");
 const brujula = new maplibregl.NavigationControl({ showZoom: false });
 mapa.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true, fitBoundsOptions: { maxZoom: 16 } }), "bottom-right");
 mapa.addControl(brujula, "bottom-right");
@@ -280,9 +280,13 @@ async function pintar({ etapas, ahorro }) {
   const tramos = etapas.flatMap((e) => e.tramos), suma = (l, c) => l.reduce((n, x) => n + x[c], 0);
   const nombre = (e) => e.hasta ? paradas[e.hasta - 1].nombre : "Vuelta a la salida";
   dibujar(tramos);
-  const mejora = manual && ahorro >= 60;
+  const mejora = manual && ahorro.c >= 60;
   $("mejorar").hidden = !mejora;
-  if (mejora) $("mejorar").textContent = `Orden más rápido: ahorras ${duracion(ahorro)}`;
+  if (mejora) {
+    const minutos = Math.round(ahorro.s / 60), subida = Math.round(ahorro.alto);
+    const signo = (n) => n > 0 ? "menos" : "más";
+    $("mejorar").textContent = `Mejor orden: ${[minutos && `${duracion(Math.abs(ahorro.s))} ${signo(minutos)}`, Math.abs(subida) >= 5 && `${Math.abs(subida)} m ${signo(subida)} de subida`].filter(Boolean).join(", ")}`;
+  }
   etapasListas = etapas.map((e) => ({ ...e, nombre: nombre(e), lugar: e.hasta ? paradas[e.hasta - 1] : null, punto: (e.hasta ? paradas[e.hasta - 1] : salida).punto }));
 
   let reloj = 0;
@@ -291,7 +295,8 @@ async function pintar({ etapas, ahorro }) {
   guardar();
   listar(datos);
   $("tiempo").textContent = duracion(reloj);
-  $("distancia").textContent = metros(suma(etapas, "metros"));
+  const subida = Math.round(suma(etapas, "subida"));
+  $("distancia").textContent = metros(suma(etapas, "metros")) + (subida >= 5 ? ` · ↑ ${subida} m` : "");
   const pie = tramos.filter((t) => t.pie && t.m >= 15);
   $("pie").textContent = pie.length ? `${metros(suma(pie, "m"))} a pie empujando, en ${pie.length} ${pie.length === 1 ? "trozo" : "trozos"}` : "";
   const avisos = [], notas = paradas.length > 1 ? ["Los tiempos no incluyen lo que tardes en cada entrega."] : [];

@@ -49,8 +49,10 @@ class Velocidades(unittest.TestCase):
 
     def test_carril_bici_de_asfalto(self):
         self.assertEqual(v(c("cycleway", surface="asphalt")), (25, 25))
+        # Por decisión del usuario, todos los carriles bici van a 25.
         for t in (dict(foot="yes"), dict(segregated="no"), dict(footway="sidewalk")):
-            self.assertEqual(v(c("cycleway", surface="asphalt", **t)), (10, 10))
+            self.assertEqual(v(c("cycleway", surface="asphalt", **t)), (25, 25))
+            self.assertEqual(c("cycleway", surface="asphalt", **t).tipo, "bici_acera")
 
     def test_capas_del_ayuntamiento(self):
         unica, vianants = Municipal(unica=True), Municipal(vianants=True)
@@ -85,7 +87,7 @@ class Velocidades(unittest.TestCase):
     def test_diez_en_acera_o_sin_dato(self):
         for t in (c("cycleway"), c("cycleway", segregated="yes", foot="yes"), c("cycleway", segregated="no"),
                   c("footway", bicycle="designated"), c("cycleway", segregated="yes", surface="paving_stones")):
-            self.assertEqual(v(t), (10, 10))
+            self.assertEqual(v(t), (25, 25))
 
     def test_deducciones(self):
         self.assertIn("deducido", c("residential", lanes="1", oneway="yes").avisos)
@@ -174,7 +176,7 @@ class Sentidos(unittest.TestCase):
         self.assertFalse(c("living_street", amb("vianants"), norma=fuera).permitido)
         self.assertEqual(v(c("living_street", amb("vianants"))), (10, 10))
         self.assertEqual(v(c("cycleway", amb("carril"))), (25, 25))
-        self.assertEqual(v(c("footway", amb("acera"))), (10, 10))
+        self.assertEqual(v(c("footway", amb("acera"))), (25, 25))
         self.assertFalse(c("primary", amb("carril"), maxspeed="50", oneway="yes").permitido)
 
     def test_el_amb_no_levanta_prohibiciones(self):

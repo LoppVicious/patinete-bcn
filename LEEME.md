@@ -71,6 +71,6 @@ node --test "tests/*.test.js"
 
 ## Datos
 
-© OpenStreetMap (ODbL) · Ajuntament de Barcelona, Open Data BCN (CC BY 4.0) · Àrea Metropolitana de Barcelona, visor de la bicicleta (CC BY 4.0) · Overture Maps Foundation (CDLA Permissive 2.0, con datos de Meta, Microsoft, Foursquare y otros) · CartoCiudad, IGN · Photon · Mapa base OpenFreeMap.
+© OpenStreetMap (ODbL) · Ajuntament de Barcelona, Open Data BCN (CC BY 4.0) · Àrea Metropolitana de Barcelona, visor de la bicicleta (CC BY 4.0) · Overture Maps Foundation (CDLA Permissive 2.0, con datos de Meta, Microsoft, Foursquare y otros) · CartoCiudad y modelo de alturas MDT05, IGN (CC BY 4.0) · Photon · Mapa base OpenFreeMap.
 
 Es una ayuda, no una garantía legal: en la calle mandan las señales.

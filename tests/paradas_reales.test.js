@@ -12,15 +12,16 @@ test("un reparto pasa una vez por cada parada, enlaza las etapas y no recalcula 
   const r = await planificar(red, lugares, true, tiempos, si);
   assert.deepEqual(r.etapas.map((e) => e.hasta).toSorted(), [0, 1, 2, 3, 4]);
   assert.equal(r.etapas.at(-1).hasta, 0);
-  assert.ok(r.ahorro > 0);
+  assert.ok(r.ahorro.c > 0);
   let de = 0;
   for (const e of r.etapas) {
-    assert.ok(Math.abs(tiempos.get(`${lugares[de].punto}|${lugares[e.hasta].punto}`) - e.segundos) < .01);
+    const x = tiempos.get(`${lugares[de].punto}|${lugares[e.hasta].punto}`);
+    assert.ok(Math.abs(x.s - e.segundos) < .01 && Math.abs(x.alto - e.subida) < .01);
     de = e.hasta;
   }
-  const { segundos } = red;
-  red.segundos = () => assert.fail("no debía recalcular");
-  try { assert.deepEqual(await planificar(red, lugares, true, tiempos, si), r); } finally { red.segundos = segundos; }
+  const { costes } = red;
+  red.costes = () => assert.fail("no debía recalcular");
+  try { assert.deepEqual(await planificar(red, lugares, true, tiempos, si), r); } finally { red.costes = costes; }
   assert.equal(await planificar(red, lugares, true, new Map(), () => false), null);
 });
 
@@ -34,5 +35,5 @@ test("con orden fijo se respeta el recibido y se dice cuánto se ganaría", asyn
   const total = (r) => r.etapas.reduce((n, e) => n + e.segundos, 0);
   assert.deepEqual(fijo.etapas.map((e) => e.hasta), [1, 2, 3]);
   assert.notDeepEqual(libre.etapas.map((e) => e.hasta), [1, 2, 3]);
-  assert.ok(Math.abs(total(fijo) - total(libre) - fijo.ahorro) < 1);
+  assert.ok(Math.abs(total(fijo) - total(libre) - fijo.ahorro.s) < 1);
 });

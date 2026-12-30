@@ -4,6 +4,7 @@ import { RUTAS, SITIOS } from "./barrios.js";
 import { comprobar, red } from "./comprobar.js";
 
 const medio = (l) => { const i = Math.max(1, Math.floor(l.length / 2)); return [(l[i - 1][0] + l[i][0]) / 2, (l[i - 1][1] + l[i][1]) / 2]; };
+const coste = (r) => r.segundos + red.k.subida * r.subida; // lo que se minimiza: tiempo y cuestas
 const resumen = (r) => [r.segundos, r.metros];
 const pasa = (r, linea, pie) => { // ¿alguna pieza de la ruta recorre ese tramo?
   const c = (p) => p.map((x) => x.toFixed(6)).join(), extremos = [c(linea[0]), c(linea.at(-1))].sort().join();
@@ -21,7 +22,7 @@ test("un tramo marcado no se vuelve a usar, y al quitarlo todo vuelve a ser igua
       comprobar(r, nombre);
       assert.ok(!pasa(r, t.linea, false), `${nombre}: sigue circulando por ${t.nombre}`);
       if (cortada) assert.ok(!pasa(r, t.linea, true), `${nombre}: cruza a pie ${t.nombre}, cortado`);
-      assert.ok(r.segundos >= antes.segundos - .01);
+      assert.ok(coste(r) >= coste(antes) - .01);
       assert.equal(red.tramoEn(medio(t.linea)).clave, t.clave, "marcado, se puede volver a elegir");
     }
     red.excluir([]);

@@ -10,7 +10,7 @@ function red(nodos, calles, giros = []) {
   for (const [a, b, ida, vuelta, pie = 0, extra = {}] of calles) {
     vias.push([vias.length + 1, extra.nombre ?? `${a}${b}`, "calle30"]);
     const m = Math.hypot(nodos[a][0] - nodos[b][0], nodos[a][1] - nodos[b][1]);
-    aristas.push([nombres.indexOf(a), nombres.indexOf(b), ida, vuelta, pie, m, extra.sem ?? 0, vias.length - 1, []]);
+    aristas.push([nombres.indexOf(a), nombres.indexOf(b), ida, vuelta, pie, m, extra.sem ?? 0, vias.length - 1, [], extra.sube ?? 0, extra.baja ?? 0]);
   }
   const micro = nombres.flatMap((n) => punto(...nodos[n]).map((c) => Math.round(c * 1e6)));
   return new Red({ nodos: micro, aristas, vias, giros: giros.map(([a, n, b, solo]) => [a, nombres.indexOf(n), b, 1, solo]) });
@@ -94,4 +94,19 @@ test("fuera de la zona da un error claro y la red queda intacta", () => {
   assert.throws(() => r.calcular(punto(0, 0), punto(50000, 0)), /destino está fuera/);
   assert.deepEqual([r.xy.length, r.aristas.length, r.rueda[0].length], [4, 1, 1]);
   cerca(r.calcular(punto(0, 0), punto(1000, 0)).metros, 1000);
+});
+
+test("rodea una cuesta si compensa, frena al subirla y no cuenta la batería como tiempo", () => {
+  const P = { A: [0, 0], B: [1000, 0], C: [500, 150] };
+  const ir = (sube, de = 0, a = 1000) => red(P, [["A", "B", 25, 25, 0, { sube }], ["A", "C", 25, 25], ["C", "B", 25, 25]])
+    .calcular(punto(de, 0), punto(a, 0));
+  cerca(ir(0).metros, 1000);
+  assert.equal(ir(0).subida, 0);
+  assert.ok(ir(400).metros > 1040, "40 m de subida: mejor el rodeo llano");
+  assert.equal(ir(400).subida, 0);
+  cerca(ir(400, 1000, 0).metros, 1000); // cuesta abajo no hay nada que evitar
+  const sola = (sube) => red({ A: [0, 0], B: [1000, 0] }, [["A", "B", 25, 25, 0, { sube }]]).calcular(punto(0, 0), punto(1000, 0));
+  cerca(sola(1000).subida, 100);
+  assert.ok(sola(1000).segundos > 1.5 * sola(0).segundos);
+  cerca(sola(100).segundos, sola(0).segundos);
 });

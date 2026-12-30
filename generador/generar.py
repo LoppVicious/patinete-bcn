@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 
 import geo
+from alturas import Alturas, desnivel
 from reglas import CALZADAS, SIN_DATO, VETADAS, Municipal, a_pie, clasificar, excluido, norma_comun
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
@@ -156,12 +157,22 @@ def cerrado(t):
         t.get(k) in ("no", "private") for k in ("access", "foot", "bicycle"))
 
 
+def perfil(alturas, nodos, pts, plano):
+    """Alturas cada 15 m a lo largo del tramo; en puentes y túneles solo los extremos, porque el terreno es otro."""
+    extremos = [nodos[n] for n in (pts if not plano else (pts[0], pts[-1]))]
+    res = [alturas.en(extremos[0]["lon"], extremos[0]["lat"])]
+    for a, b in zip(extremos, extremos[1:]):
+        n = 1 if plano else max(1, round(math.dist(geo.utm(a["lon"], a["lat"]), geo.utm(b["lon"], b["lat"])) / 15))
+        res += [alturas.en(a["lon"] + (b["lon"] - a["lon"]) * k / n, a["lat"] + (b["lat"] - a["lat"]) * k / n) for k in range(1, n + 1)]
+    return res
+
+
 def compactar(nodos, indice, aristas, tabla, giros):
     """Red para el navegador: coordenadas en millonésimas de grado y geometría en diferencias."""
     micro = lambda n: (round(nodos[n]["lon"] * 1e6), round(nodos[n]["lat"] * 1e6))
     osm_de = {i: clave[0] if isinstance(clave, tuple) else clave for clave, i in indice.items()}
     nuevo, vias, filas, coords, osm = {}, {}, [], [], []
-    for u, v, ida, vuelta, pie, metros, sem, fila, pts in aristas:
+    for u, v, ida, vuelta, pie, metros, sem, fila, pts, desniveles in aristas:
         for n in (u, v):
             if n not in nuevo:
                 nuevo[n] = len(nuevo)
@@ -172,7 +183,7 @@ def compactar(nodos, indice, aristas, tabla, giros):
             p = micro(n)
             geom += [p[0] - previo[0], p[1] - previo[1]]
             previo = p
-        filas.append([nuevo[u], nuevo[v], ida, vuelta, pie, metros, sem, vias.setdefault(fila, len(vias)), geom])
+        filas.append([nuevo[u], nuevo[v], ida, vuelta, pie, metros, sem, vias.setdefault(fila, len(vias)), geom, *desniveles])
     usadas = {tabla[f][0]: i for f, i in vias.items()}
     por_osm = {n: i for i, n in enumerate(osm)}
     reglas = []
@@ -270,6 +281,7 @@ def main():
             usos.update((x[0], x[-1]))
     espera = semaforos(nodos, xy, [(w, trozos) for w, tramo, _, trozos in red if tramo.permitido])
     indice, aristas, tabla = {}, [], []
+    alturas = Alturas(DATOS / "alturas.bin")
     for w, tramo, pie, trozos in red:
         t = w["tags"]
         calle = calle_de(w)
@@ -290,9 +302,15 @@ def main():
                     sem = sum(espera.get((n, calle), 0) for n in pts) - sum(
                         espera.get((n, calle), 0) for n in (pts[0], pts[-1])) / 2
                 metros = geo.longitud([xy[n] for n in pts])
+                desniveles = []  # decímetros de subida a la ida y a la vuelta
+                if tramo.permitido or pie:
+                    plano = any(t.get(k, "no") != "no" for k in ("bridge", "tunnel", "covered"))
+                    desniveles = [round(10 * h) for h in desnivel(perfil(alturas, nodos, pts, plano))]
+                    if not any(desniveles):
+                        desniveles = []
                 if not tramo.permitido:
                     pts = [pts[i] for i in geo.simplificar([xy[n] for n in pts], 1.5)]
-                aristas.append([u, v, tramo.ida, tramo.vuelta, int(pie), round(metros, 1), round(sem, 1), fila, pts])
+                aristas.append([u, v, tramo.ida, tramo.vuelta, int(pie), round(metros, 1), round(sem, 1), fila, pts, desniveles])
 
     # Se descarta lo que ni siquiera a pie enlaza con el resto de la ciudad.
     padre = list(range(len(indice)))

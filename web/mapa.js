@@ -1,6 +1,6 @@
 const TIPOS = {
   bici: ["Carril bici, 25 km/h", "#0b57d0", true],
-  bici_acera: ["Carril bici en acera o sin dato, 10 km/h", "#00a3c4", true],
+  bici_acera: ["Carril bici en acera o sin dato", "#00a3c4", true],
   calle30: ["Calle 30, 25 km/h", "#16803c", true],
   calle20: ["Calle de 20 o 10 km/h", "#84b51e", true],
   peatonal: ["Peatonal o motor restringido, 10 km/h", "#e07b00", true],

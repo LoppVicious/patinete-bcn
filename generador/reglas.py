@@ -151,18 +151,18 @@ def _carril_bici(t):
 
 
 def _via_ciclista(t, amb=""):
-    vmax = velocidad(t.get("maxspeed")) or MAX_VMP
+    """(tipo, motivo). Todos los carriles bici se calculan a 25 km/h por decisión del usuario, también los de acera."""
     compartida = t.get("foot") in ("yes", "designated", "permissive") or t.get("segregated") == "no"
     en_acera = t["highway"] != "cycleway" or t.get("footway") == "sidewalk" or t.get("surface") == "paving_stones"
-    # En OSM un "cycleway" es solo para bicis salvo que se diga otra cosa; el asfalto descarta que sea acera.
     if amb == "acera":
-        return min(vmax, 10), "bici_acera", "Acera bici según el AMB (OC 14 ter.3.e)"
+        return "bici_acera", "Acera bici según el AMB"
+    # En OSM un "cycleway" es solo para bicis salvo que se diga otra cosa; el asfalto descarta que sea acera.
     if not compartida and not en_acera and (
             amb == "carril" or t.get("segregated") == "yes" or t.get("foot") == "no" or t.get("surface") == "asphalt"):
-        return min(vmax, MAX_VMP), "bici", "Carril bici separado de los peatones (OC 14 ter.3.b)"
+        return "bici", "Carril bici separado de los peatones (OC 14 ter.3.b)"
     if compartida or en_acera:
-        return min(vmax, 10), "bici_acera", "Carril bici en acera o junto a peatones (OC 14 ter.3.e)"
-    return min(vmax, 10), "bici_acera", "Carril bici sin dato de separación: se aplica 10 km/h (OC 14 ter.3.e)"
+        return "bici_acera", "Carril bici en acera o junto a peatones"
+    return "bici_acera", "Carril bici sin dato de separación"
 
 
 def _limite_calzada(t, muni, norma):
@@ -224,8 +224,7 @@ def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
         s = sentidos(t)
         if s is None:
             return excluido("Sentido variable")
-        v, tipo, motivo = _via_ciclista(t, muni.amb)
-        return Tramo(v * s[0], v * s[1], tipo, motivo)
+        return Tramo(MAX_VMP * s[0], MAX_VMP * s[1], *_via_ciclista(t, muni.amb))
     if via in ("footway", "path", "steps", "corridor", "track", "bridleway"):
         return excluido("Acera, camino o paso peatonal (OC 14 ter.2.f)")
     if via in VETADAS:

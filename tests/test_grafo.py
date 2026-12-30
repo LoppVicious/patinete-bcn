@@ -77,7 +77,7 @@ class Grafo(unittest.TestCase):
         for a in self.aristas:
             t = self.vias[self.tabla[a[7]][0]]["tags"]
             self.assertTrue(0 < max(a[2], a[3]) <= 25)
-            if t["highway"] in ("pedestrian", "footway", "path"):
+            if t["highway"] == "pedestrian":
                 self.assertLessEqual(max(a[2], a[3]), 10)
 
     def test_a_pie_sin_escaleras_ni_autovias(self):
