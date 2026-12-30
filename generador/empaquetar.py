@@ -1,4 +1,4 @@
-"""Escribe web/version.js: qué archivos guarda la app para funcionar sin conexión y la huella de cada uno.
+"""Escribe web/huellas.js: qué archivos guarda la app para funcionar sin conexión y la huella de cada uno.
 
 Hay que ejecutarlo después de cualquier cambio en web/; si no, los móviles seguirían con la versión anterior.
 """
@@ -20,5 +20,5 @@ def contenido():
 
 
 if __name__ == "__main__":
-    (WEB / "version.js").write_text(contenido(), encoding="utf8", newline="\n")
-    print("version.js actualizado")
+    (WEB / "huellas.js").write_text(contenido(), encoding="utf8", newline="\n")
+    print("huellas.js actualizado")

@@ -541,19 +541,34 @@ listar();
 recuperar();
 
 // Instalable y utilizable sin conexión. En local no se activa, para no servir código antiguo mientras se desarrolla.
-if ("serviceWorker" in navigator && (location.protocol === "https:" || new URLSearchParams(location.search).has("sw"))) {
-  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
-    const mirar = () => { $("actualizar").hidden = !(reg.waiting && reg.active); };
-    const vigilar = () => { mirar(); reg.installing?.addEventListener("statechange", mirar); };
-    reg.addEventListener("updatefound", vigilar);
-    vigilar();
+if (location.protocol === "https:" || new URLSearchParams(location.search).has("sw")) {
+  const sw = navigator.serviceWorker, habia = Boolean(sw?.controller);
+  // Con algo a medias se avisa; si no, se pasa a la versión nueva sin molestar.
+  const renovar = () => {
+    if (salida || paradas.length || navegacion.activa || document.activeElement?.matches("input")) $("actualizar").hidden = false;
+    else location.reload();
+  };
+  $("actualizar").onclick = () => location.reload(); // el reparto sigue en sessionStorage tras la recarga
+  if (!habia) repasarCache().then((cambiado) => { if (cambiado) renovar(); }, () => { /* sin conexión */ });
+  sw?.addEventListener("controllerchange", () => { if (habia) renovar(); });
+  sw?.register("sw.js", { updateViaCache: "none" }).then((reg) => {
     // En el móvil la app suele quedarse abierta de fondo: se mira si hay versión nueva cada vez que se vuelve a ella.
     document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => { /* sin conexión */ }); });
-    $("actualizar").onclick = () => {
-      if (!reg.waiting) return location.reload();
-      $("actualizar").disabled = true;
-      navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
-      reg.waiting.postMessage("actualizar"); // el reparto sigue en sessionStorage tras la recarga
-    };
-  }, () => { /* sin conexión garantizada, pero la app funciona */ });
+  }, () => { /* sin uso sin conexión, pero la app funciona */ });
+}
+
+// Sin service worker, el navegador puede tener en su caché archivos de otra versión: se cambian los que no coincidan.
+async function repasarCache() {
+  const texto = await (await fetch("huellas.js", { cache: "no-store" })).text();
+  const [, version] = texto.match(/VERSION = "(\w+)"/), archivos = JSON.parse(texto.match(/ARCHIVOS = (\{[^]*?\});/)[1]);
+  if (sessionStorage.getItem("repasada") === version) return false; // una vez por versión, para no recargar en bucle
+  sessionStorage.setItem("repasada", version);
+  const cambios = await Promise.all(Object.entries(archivos).map(async ([a, huella]) => {
+    const datos = await (await fetch(a)).arrayBuffer();
+    const suya = [...new Uint8Array(await crypto.subtle.digest("SHA-256", datos))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    if (suya === huella) return false;
+    await (await fetch(a, { cache: "reload" })).arrayBuffer();
+    return true;
+  }));
+  return cambios.includes(true);
 }

@@ -8,7 +8,7 @@ import empaquetar
 
 class Paquete(unittest.TestCase):
     def test_version_al_dia(self):
-        actual = (empaquetar.WEB / "version.js").read_text(encoding="utf8")
+        actual = (empaquetar.WEB / "huellas.js").read_text(encoding="utf8")
         self.assertEqual(actual, empaquetar.contenido(), "Ejecuta: py generador/empaquetar.py")
 
     def test_no_falta_ningun_modulo(self):

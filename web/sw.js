@@ -1,5 +1,6 @@
 // Guarda la app y la red de calles para abrirla sin conexión. VERSION y ARCHIVOS los escribe generador/empaquetar.py.
-importScripts("version.js");
+// No se llama version.js, como al principio: las versiones antiguas lo tienen en caché y no podrían actualizarse.
+importScripts("huellas.js");
 const CACHE = `patinete-${VERSION}`;
 
 // Recién publicada, la web puede servir unos minutos archivos de dos versiones: si alguno no es el que toca,
@@ -11,10 +12,10 @@ async function descargar(cache, archivo, huella) {
   if (!r.ok || suya !== huella) throw new Error(`${archivo} no es de la versión ${VERSION}`);
   await cache.put(archivo, new Response(datos, { headers: { "Content-Type": r.headers.get("Content-Type") } }));
 }
+// La versión nueva releva a la anterior en cuanto está completa. La página abierta ya lo tiene todo cargado y sigue igual
+// hasta que se recarga: así basta con recargar, sin tener que cerrar todas las pestañas.
 self.addEventListener("install", (e) => e.waitUntil(
-  caches.open(CACHE).then((c) => Promise.all(Object.entries(ARCHIVOS).map(([a, h]) => descargar(c, a, h))))));
-// La versión nueva entra al volver a abrir la app o al tocar «Actualizar», nunca por su cuenta a mitad de un reparto.
-self.addEventListener("message", (e) => { if (e.data === "actualizar") self.skipWaiting(); });
+  caches.open(CACHE).then((c) => Promise.all(Object.entries(ARCHIVOS).map(([a, h]) => descargar(c, a, h)))).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(
   caches.keys().then((l) => Promise.all(l.filter((k) => k.startsWith("patinete-") && k !== CACHE).map((k) => caches.delete(k))))));
 self.addEventListener("fetch", (e) => {
