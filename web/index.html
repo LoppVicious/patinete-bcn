@@ -19,9 +19,11 @@
 <div id="arriba">
   <form id="viaje" autocomplete="off">
     <div class="campo" id="desde" hidden><i class="punto" aria-hidden="true"></i><input id="origen" type="search" aria-label="Salida" spellcheck="false" autocorrect="off" enterkeyhint="search" placeholder="¿Desde dónde sales?"></div>
+    <ol id="paradas" aria-label="Paradas, en el orden en que las harás"></ol>
     <div class="campo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg><input id="parada" type="search" aria-label="Parada" spellcheck="false" autocorrect="off" enterkeyhint="search"></div>
     <button type="button" id="invertir" hidden aria-label="Intercambiar salida y parada"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 19V5M4 9l4-4 4 4M16 5v14M12 15l4 4 4-4"/></svg></button>
     <button type="submit" hidden></button>
+    <button type="button" id="mejorar" hidden></button>
     <ul id="sugerencias" hidden></ul>
   </form>
   <p id="mensaje" role="status" hidden></p>
@@ -33,9 +35,7 @@
   <p id="aviso"></p>
   <button type="button" id="iniciar" hidden>Iniciar</button>
   <div id="detalle" hidden>
-    <ol id="paradas"></ol>
     <label id="vuelta">Volver a la salida al terminar<input id="volver" type="checkbox"></label>
-    <p id="ahorro"></p>
     <p id="notas"></p>
     <details id="recorrido"><summary>Calle a calle</summary><ol id="pasos"></ol></details>
     <button type="button" id="vaciar">Borrar la ruta</button>

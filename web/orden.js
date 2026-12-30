@@ -37,9 +37,10 @@ export function duracion(t, orden, volver = false) {
 }
 
 // Orden óptimo y ruta de cada etapa. `lugares`: [salida, ...paradas], cada uno { nombre, punto }.
+// Con `fijo` se respeta el orden recibido y `ahorro` dice cuánto se ganaría con el óptimo.
 // `tiempos` guarda lo ya calculado entre dos puntos, para que añadir una parada no repita el resto.
 // `avanzar(hechos, total)` se espera tras cada salida; si devuelve false, se abandona y devuelve null.
-export async function planificar(red, lugares, volver, tiempos, avanzar) {
+export async function planificar(red, lugares, volver, tiempos, avanzar, fijo = false) {
   const fuera = lugares.find((l) => !red.cubre(l.punto));
   if (fuera) throw new Error(`«${fuera.nombre}» está fuera de la zona cubierta (Barcelona y municipios vecinos).`);
   const n = lugares.length - 1;
@@ -55,8 +56,9 @@ export async function planificar(red, lugares, volver, tiempos, avanzar) {
     const t = lugares.map((_, i) => lugares.map((_, j) => i === j ? 0 : tiempos.get(clave(i, j)) ?? Infinity));
     const mejor = ordenar(t, volver);
     if (!mejor) throw new Error("No hay ninguna ruta legal que pase por todas las paradas.");
-    orden = mejor.orden;
-    ahorro = duracion(t, t.slice(1).map((_, i) => i + 1), volver) - mejor.segundos;
+    const recibido = t.slice(1).map((_, i) => i + 1);
+    orden = fijo ? recibido : mejor.orden;
+    ahorro = duracion(t, recibido, volver) - mejor.segundos;
   }
   const camino = [0, ...orden, ...(volver ? [0] : [])];
   const etapas = camino.slice(1).map((j, i) => {

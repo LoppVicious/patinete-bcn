@@ -1,4 +1,4 @@
-"""Escribe web/version.js: qué archivos guarda la app para funcionar sin conexión y una huella de su contenido.
+"""Escribe web/version.js: qué archivos guarda la app para funcionar sin conexión y la huella de cada uno.
 
 Hay que ejecutarlo después de cualquier cambio en web/; si no, los móviles seguirían con la versión anterior.
 """
@@ -13,10 +13,10 @@ ARCHIVOS = ["index.html", "app.css", "app.js", "buscador.js", "estilo-mapa.js", 
 
 
 def contenido():
-    h = hashlib.sha256()
-    for a in ["sw.js", *ARCHIVOS]:
-        h.update(a.encode() + (WEB / a).read_bytes())
-    return f'self.VERSION = "{h.hexdigest()[:12]}";\nself.ARCHIVOS = {json.dumps(ARCHIVOS)};\n'
+    huellas = {a: hashlib.sha256((WEB / a).read_bytes()).hexdigest() for a in ["sw.js", *ARCHIVOS]}
+    version = hashlib.sha256(json.dumps(huellas).encode()).hexdigest()[:12]
+    del huellas["sw.js"]
+    return f'self.VERSION = "{version}";\nself.ARCHIVOS = {json.dumps(huellas, indent=0)};\n'
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ onmessage = async ({ data }) => {
     return;
   }
   if (data.tramoEn) return postMessage({ tramo: (await red).tramoEn(data.tramoEn) });
-  const { id, lugares, volver, desde, hasta } = data;
+  const { id, lugares, volver, fijo, desde, hasta } = data;
   ultima = id;
   // Entre salida y salida se atienden los mensajes nuevos: si hay otra petición, esta se abandona.
   const avanzar = async (hechos, total) => {
@@ -33,7 +33,7 @@ onmessage = async ({ data }) => {
       return postMessage({ id, etapa });
     }
     if (!lugares) return;
-    const plan = await planificar(lista, lugares, volver, tiempos, avanzar);
+    const plan = await planificar(lista, lugares, volver, tiempos, avanzar, fijo);
     if (plan) postMessage({ id, plan });
   } catch (e) {
     postMessage({ id, error: e.message });

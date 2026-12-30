@@ -6,7 +6,8 @@ import { MAX_PARADAS } from "./orden.js";
 const $ = (id) => document.getElementById(id);
 const crear = (etiqueta, props = {}) => Object.assign(document.createElement(etiqueta), props);
 const TIPOS = { bici: "Carril bici", bici_acera: "Carril bici junto a peatones", peatonal: "Calle peatonal", calle20: "Calle sin nombre", calle30: "Calle sin nombre" };
-let salida = null, paradas = []; // { nombre, punto: [lon, lat] }; las paradas, tal como se añadieron
+let salida = null, paradas = []; // { nombre, punto: [lon, lat] }; las paradas, en el orden en que se harán
+let manual = false; // el orden lo ha puesto el usuario arrastrando; si no, se busca el más rápido
 let marcas = [], peticion = 0, etapasListas = null;
 const rapidez = new URLSearchParams(location.search).get("simular");
 const simulador = rapidez === null ? null : (await import("./simulador.js")).simular(Number(rapidez) || 1);
@@ -66,7 +67,7 @@ trabajador.onmessage = ({ data }) => {
     nuevaEtapa = null;
   } else if (data.error) { sinRuta(); decir(data.error, true); }
   else if (data.plan) pintar(data.plan);
-  else if (data.total > 3 && data.hechos < data.total) decir(`Buscando el mejor orden… ${data.hechos} de ${data.total}`);
+  else if (!manual && data.total > 3 && data.hechos < data.total) decir(`Buscando el mejor orden… ${data.hechos} de ${data.total}`);
 };
 
 // Durante la navegación solo se recalcula la etapa en curso: el orden de las paradas no cambia en marcha.
@@ -93,11 +94,12 @@ function sinRuta() {
   $("hoja").classList.remove("pendiente");
   $("recorrido").hidden = $("iniciar").hidden = true;
   etapasListas = null;
-  for (const id of ["pie", "aviso", "ahorro", "notas", "distancia"]) $(id).textContent = "";
+  for (const id of ["pie", "aviso", "notas", "distancia"]) $(id).textContent = "";
   $("tiempo").textContent = paradas.length === 1 ? "1 parada" : `${paradas.length} paradas`;
 }
 function desplegar(si) {
   $("detalle").hidden = !si;
+  $("viaje").classList.toggle("breve", si); // con el panel abierto no caben las dos listas
   $("asa").setAttribute("aria-expanded", si);
   if (!si) $("hoja").scrollTop = 0;
 }
@@ -107,28 +109,95 @@ function marcar(l, texto) {
   return new maplibregl.Marker({ element: crear("div", { className: "numero", textContent: texto }) }).setLngLat(l.punto).addTo(mapa);
 }
 
-// Lista y marcas. `orden`: índices de las paradas y segundos hasta llegar a cada una; sin él, aún por ordenar.
-function listar(orden) {
+// Lista y marcas. `datos`: de cada parada, su número y los segundos hasta llegar; sin él, aún por calcular.
+function listar(datos) {
   marcas.forEach((m) => m.remove());
   marcas = salida ? [marcar(salida)] : [];
-  $("paradas").replaceChildren(...(orden ?? paradas.map((_, i) => ({ i }))).map(({ i, s, numero: puesto }, n) => {
-    const p = paradas[i], numero = orden ? String(puesto ?? n + 1) : "·", li = crear("li");
-    marcas.push(marcar(p, numero));
-    const ir = crear("button", { type: "button", className: "ir", textContent: p.nombre });
-    if (s !== undefined) ir.append(crear("small", { textContent: `Llegas a los ${duracion(s)}` }));
-    ir.onclick = () => mapa.easeTo({ center: p.punto, zoom: 16 });
-    const quitar = crear("button", { type: "button", className: "quitar", textContent: "×" });
-    quitar.setAttribute("aria-label", `Quitar ${p.nombre}`);
-    quitar.onclick = () => { paradas = paradas.filter((x) => x !== p); calcular(); };
-    li.append(crear("span", { className: "numero", textContent: numero }), ir, quitar);
-    return li;
-  }));
+  const nuevas = paradas.map((p, i) => {
+    const { numero = i + 1, s } = datos?.get(p) ?? {}, f = fila(p);
+    marcas.push(marcar(p, String(numero)));
+    f.querySelector(".numero").textContent = numero;
+    f.querySelector("small").textContent = s === undefined ? "" : duracion(s);
+    return f;
+  });
+  // Solo se toca la lista si cambia, para no quitar el teclado a quien esté escribiendo en ella.
+  if (nuevas.length !== $("paradas").children.length || nuevas.some((f, i) => f !== $("paradas").children[i])) {
+    const foco = document.activeElement;
+    $("paradas").replaceChildren(...nuevas);
+    if (foco !== document.activeElement && $("paradas").contains(foco)) foco.focus();
+  }
   $("hoja").hidden = !paradas.length;
   if (!paradas.length) desplegar(false);
   medir();
   $("desde").hidden = !salida && !paradas.length;
   $("parada").placeholder = paradas.length ? "Añadir otra parada" : "¿A dónde vas?";
   $("invertir").hidden = !(salida && paradas.length === 1);
+}
+
+// Cada parada conserva su fila mientras exista: asa con el número, dirección editable, minutos hasta llegar y quitar.
+const filas = new WeakMap();
+function fila(p) {
+  if (filas.has(p)) return filas.get(p);
+  const li = crear("li", { className: "campo" });
+  const coger = crear("button", { type: "button", className: "coger", innerHTML: '<i aria-hidden="true"></i><span class="numero"></span>' });
+  coger.setAttribute("aria-label", `Mover ${p.nombre}: arrastra, o usa las flechas arriba y abajo`);
+  const campo = crear("input", { type: "search", value: p.nombre, spellcheck: false, enterKeyHint: "search" });
+  campo.setAttribute("aria-label", "Dirección de la parada");
+  campo.setAttribute("autocorrect", "off");
+  preparar(campo, (l) => cambiar(p, l), () => { campo.value = p.nombre; });
+  const quitar = crear("button", { type: "button", className: "quitar", textContent: "×" });
+  quitar.setAttribute("aria-label", `Quitar ${p.nombre}`);
+  quitar.onclick = () => { cerrar(); paradas = paradas.filter((x) => x !== p); calcular(); };
+  coger.onkeydown = (e) => {
+    const a = paradas.indexOf(p) + ({ ArrowUp: -1, ArrowDown: 1 }[e.key] ?? 0);
+    if (a === paradas.indexOf(p)) return;
+    e.preventDefault();
+    if (a >= 0 && a < paradas.length) mover(p, a);
+  };
+  coger.onpointerdown = (e) => { if (e.isPrimary && e.button === 0 && paradas.length > 1) arrastrar(e, p, li, coger); };
+  li.append(coger, campo, crear("small"), quitar);
+  filas.set(p, li);
+  return li;
+}
+
+// Mientras se arrastra, una ruta recién calculada espera a que se suelte para no mover la lista bajo el dedo.
+let suelta = Promise.resolve();
+function arrastrar(e, p, li, coger) {
+  e.preventDefault();
+  cerrar();
+  document.activeElement?.blur();
+  let soltada;
+  suelta = new Promise((ok) => { soltada = ok; });
+  const lista = $("paradas"), todas = [...lista.children], de = todas.indexOf(li), alto = li.offsetHeight;
+  const y0 = e.clientY + lista.scrollTop, caja = lista.getBoundingClientRect();
+  let y = e.clientY, a = de, cuadro;
+  coger.setPointerCapture(e.pointerId);
+  li.classList.add("cogida");
+  lista.classList.add("moviendo");
+  const colocar = () => {
+    // Cerca de un borde, la lista se desplaza sola.
+    lista.scrollTop += y < caja.top + 24 ? -6 : y > caja.bottom - 24 ? 6 : 0;
+    const d = Math.max(-de * alto, Math.min((todas.length - 1 - de) * alto, y + lista.scrollTop - y0));
+    a = de + Math.round(d / alto);
+    todas.forEach((f, i) => {
+      const hueco = i > de && i <= a ? -alto : i < de && i >= a ? alto : 0;
+      f.style.transform = `translateY(${f === li ? d : hueco}px)`;
+    });
+  };
+  const paso = () => { colocar(); cuadro = requestAnimationFrame(paso); };
+  paso();
+  const soltar = (vale) => {
+    cancelAnimationFrame(cuadro);
+    coger.onpointermove = coger.onpointerup = coger.onpointercancel = null;
+    li.classList.remove("cogida");
+    lista.classList.remove("moviendo");
+    for (const f of todas) f.style.transform = "";
+    if (vale && a !== de) mover(p, a);
+    soltada();
+  };
+  coger.onpointermove = (m) => { y = m.clientY; };
+  coger.onpointerup = () => { colocar(); soltar(true); };
+  coger.onpointercancel = () => soltar(false);
 }
 
 function salirDe(l) {
@@ -144,9 +213,23 @@ function añadir(l) {
   paradas = [...paradas, l];
   calcular();
 }
+function cambiar(p, l) {
+  if (paradas.some((x) => x !== p && x.punto.join() === l.punto.join())) return avisar("Esa parada ya está en la lista.");
+  paradas = paradas.map((x) => x === p ? l : x);
+  calcular();
+}
+function mover(p, a) {
+  paradas = paradas.filter((x) => x !== p).toSpliced(a, 0, p);
+  manual = true;
+  calcular();
+}
+$("mejorar").onclick = () => { manual = false; calcular(); };
 
 function calcular() {
   peticion++;
+  if (paradas.length < 2) manual = false;
+  $("mejorar").hidden = !manual;
+  $("mejorar").textContent = "Usar el orden más rápido";
   nuevaEtapa = null;
   listar();
   guardar();
@@ -154,7 +237,7 @@ function calcular() {
   $("iniciar").hidden = true;
   const lista = salida && paradas.length > 0;
   // Sin lugares, el mensaje solo sirve para que abandone el cálculo anterior.
-  trabajador.postMessage({ id: peticion, lugares: lista ? [salida, ...paradas] : null, volver: $("volver").checked });
+  trabajador.postMessage({ id: peticion, lugares: lista ? [salida, ...paradas] : null, volver: $("volver").checked, fijo: manual });
   decir("");
   if (!lista) {
     sinRuta();
@@ -169,34 +252,38 @@ $("volver").onchange = calcular;
 
 async function pintar({ etapas, ahorro }) {
   const pedida = peticion;
-  await cargado;
+  await Promise.all([cargado, suelta]);
   if (pedida !== peticion) return;
   const tramos = etapas.flatMap((e) => e.tramos), suma = (l, c) => l.reduce((n, x) => n + x[c], 0);
   const nombre = (e) => e.hasta ? paradas[e.hasta - 1].nombre : "Vuelta a la salida";
   dibujar(tramos);
+  const mejora = manual && ahorro >= 60;
+  $("mejorar").hidden = !mejora;
+  if (mejora) $("mejorar").textContent = `Orden más rápido: ahorras ${duracion(ahorro)}`;
   etapasListas = etapas.map((e) => ({ ...e, nombre: nombre(e), lugar: e.hasta ? paradas[e.hasta - 1] : null, punto: (e.hasta ? paradas[e.hasta - 1] : salida).punto }));
 
   let reloj = 0;
-  const llegadas = etapas.map((e) => ({ i: e.hasta - 1, s: reloj += e.segundos }));
-  listar(llegadas.filter((l) => l.i >= 0));
+  const datos = new Map(etapasListas.map((e, k) => [e.lugar, { s: reloj += e.segundos, numero: k + 1 }]));
+  paradas = etapasListas.filter((e) => e.lugar).map((e) => e.lugar);
+  guardar();
+  listar(datos);
   $("tiempo").textContent = duracion(reloj);
   $("distancia").textContent = metros(suma(etapas, "metros"));
-  $("ahorro").textContent = ahorro >= 60 ? `Ahorras ${duracion(ahorro)} frente al orden en que las añadiste.` : "";
   const pie = tramos.filter((t) => t.pie && t.m >= 15);
   $("pie").textContent = pie.length ? `${metros(suma(pie, "m"))} a pie empujando, en ${pie.length} ${pie.length === 1 ? "trozo" : "trozos"}` : "";
   const avisos = [], notas = paradas.length > 1 ? ["Los tiempos no incluyen lo que tardes en cada entrega."] : [];
   if (etapas[0].piePrincipio > 150) avisos.push(`Desde la salida no se puede circular: anda ${metros(etapas[0].piePrincipio)} hasta empezar.`);
-  for (const e of etapas) if (e.pieFinal > 150) {
+  for (const e of etapasListas) if (e.pieFinal > 150) {
     const ultima = e.tramos.filter((t) => !t.pie).at(-1);
-    avisos.push(`${e.hasta ? `A «${nombre(e)}»` : "A la salida, a la vuelta,"} no se puede llegar circulando: baja en ${ultima.nombre || "el punto marcado"} y anda ${metros(e.pieFinal)}.`);
+    avisos.push(`${e.lugar ? `A «${e.nombre}»` : "A la salida, a la vuelta,"} no se puede llegar circulando: baja en ${ultima.nombre || "el punto marcado"} y anda ${metros(e.pieFinal)}.`);
   }
   if (tramos.some((t) => t.tipo === "peatonal")) notas.push("Pasa por calles peatonales: 10 km/h como máximo y prioridad al peatón.");
   $("aviso").textContent = avisos.join(" ");
   $("notas").textContent = notas.join(" ");
 
-  $("pasos").replaceChildren(...etapas.flatMap((e, n) => {
+  $("pasos").replaceChildren(...etapasListas.flatMap((e, n) => {
     const titulo = crear("li");
-    titulo.append(crear("h3", { textContent: e.hasta ? `${n + 1}. ${nombre(e)}` : nombre(e) }));
+    titulo.append(crear("h3", { textContent: e.lugar ? `${n + 1}. ${e.nombre}` : e.nombre }));
     return [titulo, ...pasos(e.tramos)];
   }));
   decir("");
@@ -209,7 +296,7 @@ async function pintar({ etapas, ahorro }) {
   const ancho = innerWidth >= 700;
   mapa.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
   mapa.fitBounds(caja, { maxZoom: 17, bearing: 0, pitch: 0, padding: ancho ? { top: 40, right: 60, bottom: 40, left: 450 }
-    : { top: $("arriba").offsetHeight + 45, right: 45, bottom: $("hoja").offsetHeight + 35, left: 45 } });
+    : { top: Math.min($("arriba").offsetHeight + 45, innerHeight - $("hoja").offsetHeight - 175), right: 45, bottom: $("hoja").offsetHeight + 35, left: 45 } });
 }
 
 function pasos(tramos) {
@@ -230,12 +317,27 @@ function pasos(tramos) {
 }
 
 // --- Buscador ---
+// `activo`: campo en el que se escribe. `elecciones`: qué hacer en cada campo al elegir una dirección o al dejarlo.
 let espera, corte, activo;
-function cerrar() { clearTimeout(espera); corte?.abort(); $("sugerencias").hidden = true; }
-const nota = (texto) => { $("sugerencias").replaceChildren(crear("p", { textContent: texto })); $("sugerencias").hidden = false; };
+const elecciones = new WeakMap();
+function cerrar() {
+  clearTimeout(espera);
+  corte?.abort();
+  $("sugerencias").hidden = true;
+  $("viaje").classList.remove("buscando");
+  elecciones.get(activo)?.dejar();
+}
+// Al salir los resultados, solo se ven ellos y el campo que se está escribiendo.
+function resultados(...hijos) {
+  $("sugerencias").replaceChildren(...hijos);
+  $("sugerencias").hidden = false;
+  for (const c of $("viaje").querySelectorAll(".campo")) c.classList.toggle("activo", c.contains(activo));
+  $("viaje").classList.add("buscando");
+}
+const nota = (texto) => resultados(crear("p", { textContent: texto }));
 
-async function sugerir(cual) {
-  const texto = $(cual).value.trim();
+async function sugerir(campo) {
+  const texto = campo.value.trim();
   corte?.abort();
   corte = new AbortController();
   const { signal } = corte;
@@ -243,10 +345,10 @@ async function sugerir(cual) {
   try {
     const lista = await buscar(texto, signal);
     if (!lista.length) return nota("Sin resultados. Prueba con calle, número y municipio.");
-    $("sugerencias").replaceChildren(...lista.map((l) => {
+    resultados(...lista.map((l) => {
       const b = crear("button", { type: "button", textContent: l.nombre });
       b.append(crear("small", { textContent: l.detalle }));
-      b.onclick = () => { cerrar(); elegir(cual, l); };
+      b.onclick = () => { cerrar(); elegir(campo, l); };
       const li = crear("li");
       li.append(b);
       return li;
@@ -255,25 +357,32 @@ async function sugerir(cual) {
     if (!signal.aborted) nota(e.message);
   }
 }
-function elegir(cual, l) {
+function elegir(campo, l) {
   document.activeElement?.blur();
-  if (cual === "origen") salirDe(l); else añadir(l);
+  elecciones.get(campo).elegir(l);
   if (!salida) salirDeAqui(); else if (!paradas.length) $("parada").focus();
 }
-for (const cual of ["origen", "parada"]) {
-  $(cual).onfocus = () => { activo = cual; $(cual).select(); };
-  $(cual).oninput = () => {
-    cerrar();
-    activo = cual;
-    if (cual === "origen" && salida) { const texto = $(cual).value; salirDe(null); $(cual).value = texto; }
-    if ($(cual).value.trim().length >= 4) espera = setTimeout(sugerir, 450, cual);
+function preparar(campo, elegir, dejar = () => {}) {
+  elecciones.set(campo, { elegir, dejar });
+  campo.onfocus = () => { if (activo !== campo) cerrar(); activo = campo; campo.select(); };
+  campo.oninput = () => {
+    clearTimeout(espera);
+    corte?.abort();
+    activo = campo;
+    if (campo.value.trim().length >= 4) espera = setTimeout(sugerir, 450, campo);
+    else { $("sugerencias").hidden = true; $("viaje").classList.remove("buscando"); }
   };
 }
+preparar($("origen"), salirDe);
+preparar($("parada"), añadir);
+$("origen").addEventListener("input", () => {
+  if (salida) { const texto = $("origen").value; salirDe(null); $("origen").value = texto; }
+});
 $("viaje").onsubmit = (e) => {
   e.preventDefault();
   const primera = $("sugerencias").querySelector("button");
   if (!$("sugerencias").hidden && primera) primera.click();
-  else if (activo && !(activo === "origen" && salida) && $(activo).value.trim().length >= 3) { clearTimeout(espera); sugerir(activo); }
+  else if (activo && !(activo === $("origen") && salida) && activo.value.trim().length >= 3) { clearTimeout(espera); sugerir(activo); }
 };
 $("invertir").onclick = () => {
   cerrar();
@@ -298,7 +407,7 @@ const navegacion = crearNavegacion({
   alEntregar(l) {
     paradas = paradas.filter((p) => p !== l);
     guardar();
-    listar(etapasListas.map((e, k) => ({ i: paradas.indexOf(e.lugar), numero: k + 1 })).filter((e) => e.i >= 0));
+    listar(new Map(etapasListas.map((e, k) => [e.lugar, { numero: k + 1 }])));
   },
   alTerminar(punto, completo) {
     // Si queda reparto, se sigue desde donde estás, salvo que haya que volver a la salida.
@@ -321,13 +430,14 @@ $("desviar").onclick = () => simulador.desviar();
 
 // La lista sobrevive a una recarga de la pestaña, pero no se queda en el móvil al cerrarla.
 function guardar() {
-  try { sessionStorage.setItem("reparto", JSON.stringify({ salida, paradas, volver: $("volver").checked })); } catch { /* sin almacenamiento */ }
+  try { sessionStorage.setItem("reparto", JSON.stringify({ salida, paradas, volver: $("volver").checked, manual })); } catch { /* sin almacenamiento */ }
 }
 function recuperar() {
   try {
     const r = JSON.parse(sessionStorage.getItem("reparto"));
     if (!r?.paradas.length) return;
     paradas = r.paradas;
+    manual = Boolean(r.manual);
     $("volver").checked = r.volver;
     salirDe(r.salida);
   } catch { /* nada que recuperar */ }
@@ -420,7 +530,7 @@ function elegirPunto(punto) {
   globo = new maplibregl.Popup({ closeButton: false, closeOnClick: false, maxWidth: "none" }).setLngLat(punto).setDOMContent(caja).addTo(mapa);
   for (const [cual, texto] of [["origen", "Salir de aquí"], ["parada", "Añadir parada"]]) {
     const b = crear("button", { type: "button", textContent: texto });
-    b.onclick = () => { globo.remove(); elegir(cual, { nombre: "Punto del mapa", punto: punto.toArray() }); };
+    b.onclick = () => { globo.remove(); elegir($(cual), { nombre: "Punto del mapa", punto: punto.toArray() }); };
     caja.append(b);
   }
   const b = crear("button", { type: "button", textContent: "Marcar tramo cortado o mal" });
@@ -432,7 +542,7 @@ recuperar();
 
 // Instalable y utilizable sin conexión. En local no se activa, para no servir código antiguo mientras se desarrolla.
 if ("serviceWorker" in navigator && (location.protocol === "https:" || new URLSearchParams(location.search).has("sw"))) {
-  navigator.serviceWorker.register("sw.js").then((reg) => {
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
     const mirar = () => { $("actualizar").hidden = !(reg.waiting && reg.active); };
     const vigilar = () => { mirar(); reg.installing?.addEventListener("statechange", mirar); };
     reg.addEventListener("updatefound", vigilar);

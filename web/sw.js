@@ -2,8 +2,17 @@
 importScripts("version.js");
 const CACHE = `patinete-${VERSION}`;
 
+// Recién publicada, la web puede servir unos minutos archivos de dos versiones: si alguno no es el que toca,
+// la instalación falla entera, se sigue con la anterior y se vuelve a intentar al abrir la app.
+async function descargar(cache, archivo, huella) {
+  const r = await fetch(`${archivo}?v=${huella.slice(0, 12)}`, { cache: "no-store" });
+  const datos = await r.arrayBuffer();
+  const suya = [...new Uint8Array(await crypto.subtle.digest("SHA-256", datos))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (!r.ok || suya !== huella) throw new Error(`${archivo} no es de la versión ${VERSION}`);
+  await cache.put(archivo, new Response(datos, { headers: { "Content-Type": r.headers.get("Content-Type") } }));
+}
 self.addEventListener("install", (e) => e.waitUntil(
-  caches.open(CACHE).then((c) => c.addAll(ARCHIVOS.map((a) => new Request(a, { cache: "reload" }))))));
+  caches.open(CACHE).then((c) => Promise.all(Object.entries(ARCHIVOS).map(([a, h]) => descargar(c, a, h))))));
 // La versión nueva entra al volver a abrir la app o al tocar «Actualizar», nunca por su cuenta a mitad de un reparto.
 self.addEventListener("message", (e) => { if (e.data === "actualizar") self.skipWaiting(); });
 self.addEventListener("activate", (e) => e.waitUntil(
