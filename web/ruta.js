@@ -378,8 +378,8 @@ export class Red {
   calcular(origen, destino) {
     const { ids: [O, D], deshacer } = this.#insertar([aXY(origen), aXY(destino)]);
     try {
-      if (!this.anda[O].length) throw new Error("El origen está fuera de la zona cubierta (Barcelona).");
-      if (!this.anda[D].length) throw new Error("El destino está fuera de la zona cubierta (Barcelona).");
+      if (!this.anda[O].length) throw new Error("El origen está fuera de la zona cubierta (Barcelona y municipios vecinos).");
+      if (!this.anda[D].length) throw new Error("El destino está fuera de la zona cubierta (Barcelona y municipios vecinos).");
       const [r] = this.#caminos(O, [D]);
       if (!r) throw new Error("No hay ninguna ruta legal, ni siquiera andando los últimos 2,5 km.");
       return this.#montar(r, D);

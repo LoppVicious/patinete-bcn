@@ -242,7 +242,7 @@ async function sugerir(cual) {
   nota("Buscando…");
   try {
     const lista = await buscar(texto, signal);
-    if (!lista.length) return nota("Sin resultados en Barcelona. Prueba con calle y número.");
+    if (!lista.length) return nota("Sin resultados. Prueba con calle, número y municipio.");
     $("sugerencias").replaceChildren(...lista.map((l) => {
       const b = crear("button", { type: "button", textContent: l.nombre });
       b.append(crear("small", { textContent: l.detalle }));

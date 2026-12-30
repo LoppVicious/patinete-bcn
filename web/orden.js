@@ -41,7 +41,7 @@ export function duracion(t, orden, volver = false) {
 // `avanzar(hechos, total)` se espera tras cada salida; si devuelve false, se abandona y devuelve null.
 export async function planificar(red, lugares, volver, tiempos, avanzar) {
   const fuera = lugares.find((l) => !red.cubre(l.punto));
-  if (fuera) throw new Error(`«${fuera.nombre}» está fuera de la zona cubierta (Barcelona).`);
+  if (fuera) throw new Error(`«${fuera.nombre}» está fuera de la zona cubierta (Barcelona y municipios vecinos).`);
   const n = lugares.length - 1;
   let orden = [1], ahorro = 0;
   if (n > 1) {

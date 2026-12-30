@@ -1,6 +1,6 @@
-"""Reglas legales para VMP en Barcelona. Ante la duda, el tramo se excluye.
+"""Reglas legales para VMP en Barcelona y municipios vecinos. Ante la duda, el tramo se excluye.
 
-OC  = Ordenanza de circulación de Barcelona (Gaseta Municipal, 12-12-2024)
+OC  = Ordenanza de circulación de Barcelona (Gaseta Municipal, 12-12-2024); lo que cambia fuera está en NORMAS
 RGC = Reglamento General de Circulación (con el RD 518/2026)
 """
 import re
@@ -42,6 +42,38 @@ class Municipal:
 
 
 SIN_DATO = Municipal()
+
+
+@dataclass(frozen=True)
+class Norma:
+    """En qué se aparta de Barcelona la ordenanza de un municipio."""
+    peatonal: bool = False    # ¿se puede ir por las calles peatonales?
+    plataforma: int = 10      # km/h en plataforma única
+    basica: bool = True       # ¿se puede ir por la calzada de las vías principales de 30?
+    fuente: str = ""
+
+
+# Varias ordenanzas solo abren las calles peatonales de más de 3 m libres. Como el ancho no consta, se excluyen.
+NORMAS = {
+    "08019": Norma(True, 20, fuente="OC 14 ter"),
+    "08015": Norma(fuente="modificación aprobada inicialmente, BOPB 13-6-2025, art. 18-bis-b"),
+    "08073": Norma(basica=False, fuente="ordenanza de circulación de 3-9-2019, art. 12.2 y 12.10"),
+    "08077": Norma(plataforma=20, fuente="BOPB 19-7-2019, art. 15 a 17"),
+    "08101": Norma(fuente="texto no localizado: se aplica lo más estricto de los demás"),
+    "08194": Norma(plataforma=20, fuente="ordenanza de cicles i VMP de 2023, art. 15"),
+    "08211": Norma(plataforma=20, fuente="BOPB 15-3-2021, art. 13 a 17"),
+    "08217": Norma(plataforma=20, fuente="ordenanza de mobilitat sostenible de 2024, art. 49 y anexo 3"),
+    "08221": Norma(plataforma=20, fuente="BOPB 15-10-2020, art. 15 a 17"),
+    "08245": Norma(plataforma=20, fuente="ordenanza de circulación de Santa Coloma, subsección 5a3"),
+}
+BARCELONA = NORMAS["08019"]
+PRINCIPALES = {"primary", "primary_link", "secondary", "secondary_link", "tertiary", "tertiary_link"}
+
+
+def norma_comun(municipios):
+    """La más estricta en cada punto, para las vías que pasan de un municipio a otro."""
+    n = [NORMAS[m] for m in municipios]
+    return n[0] if len(n) == 1 else Norma(all(x.peatonal for x in n), min(x.plataforma for x in n), all(x.basica for x in n))
 
 
 def excluido(motivo, *avisos):
@@ -121,7 +153,7 @@ def _via_ciclista(t):
     return min(vmax, 10), "bici_acera", "Carril bici sin dato de separación: se aplica 10 km/h (OC 14 ter.3.e)"
 
 
-def _limite_calzada(t, muni):
+def _limite_calzada(t, muni, norma):
     """(límite, motivo, avisos) o (None, motivo, avisos) si no se puede asegurar que sea de 30 o menos."""
     via = t["highway"]
     valores = [velocidad(t[k]) for k in ("maxspeed", "maxspeed:forward", "maxspeed:backward") if k in t]
@@ -134,12 +166,12 @@ def _limite_calzada(t, muni):
                 return None, f"Contradicción: OSM dice {limite} km/h y el Ayuntamiento calle 30", ("conflicto",)
             return None, f"Límite de {limite} km/h sin carril bici (OC 14 ter.3.a)", ()
         if via == "living_street":
-            limite = min(limite, 20)
+            limite = min(limite, norma.plataforma)
         dudoso = limite == 30 and via != "service" and not muni.es30
         return limite, f"Límite de {limite} km/h según OSM" + (" y Ayuntamiento" if muni.es30 else ""), (
             ("sin_confirmar",) if dudoso else ())
     if via == "living_street":
-        return 20, "Calle residencial o plataforma única: 20 km/h por norma (RGC 50.1.a)", ("deducido",)
+        return norma.plataforma, f"Calle residencial o plataforma única: {norma.plataforma} km/h por norma", ("deducido",)
     if via == "service":
         return None, "Vía de servicio sin límite de velocidad conocido", ()
     if muni.es30:
@@ -150,7 +182,7 @@ def _limite_calzada(t, muni):
     return None, "Límite de velocidad desconocido", ("sin_limite",)
 
 
-def clasificar(t, muni=SIN_DATO, paseo=False):
+def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
     """Decide si un VMP puede circular por una vía de OSM.
 
     muni: contraste municipal. paseo: la vía peatonal discurre junto a la calzada del mismo nombre.
@@ -183,6 +215,8 @@ def clasificar(t, muni=SIN_DATO, paseo=False):
     ida, vuelta = s[0] and muni.ida, s[1] and muni.vuelta
     avisos = ("sentido",) if (ida, vuelta) != s else ()
 
+    if via == "pedestrian" and not norma.peatonal:
+        return excluido("Calle peatonal: su municipio no la permite o depende del ancho, que no consta")
     if via == "pedestrian":
         if t.get("area") == "yes":
             return excluido("Plaza o superficie peatonal, no es una calle")
@@ -202,7 +236,7 @@ def clasificar(t, muni=SIN_DATO, paseo=False):
     if via == "service" and t.get("service") in ("parking_aisle", "driveway", "emergency_access", "drive-through"):
         return excluido("Aparcamiento o acceso privado")
     bici = _carril_bici(t)
-    limite, motivo, extra = _limite_calzada(t, muni)
+    limite, motivo, extra = _limite_calzada(t, muni, norma)
     calzada = None
     if t.get("bicycle") == "use_sidepath":
         calzada = "Carril bici paralelo obligatorio: calzada excluida"
@@ -217,6 +251,10 @@ def clasificar(t, muni=SIN_DATO, paseo=False):
     cerrada = t.get("motor_vehicle") in MOTOR_NO
     if calzada is None and (cerrada or t.get("lanes") == "1") and "designated" in (t.get("psv"), t.get("bus")):
         calzada, avisos = "Reservada al bus (OC 14 ter.2): no consta permiso para VMP", ()
+    if calzada is None and cerrada and not norma.peatonal:
+        calzada, avisos = "Motor restringido: puede ser una calle peatonal, vedada a VMP en su municipio", ()
+    if calzada is None and via in PRINCIPALES and not norma.basica:
+        calzada, avisos = "Puede ser de la red básica de Cornellà, vedada a VMP (art. 12.2)", ()
     # En una calle de 10 o 20, su carril bici tampoco da derecho a ir más rápido.
     carril = min(limite or MAX_VMP, MAX_VMP)
     if calzada is None:

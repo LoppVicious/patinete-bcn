@@ -15,8 +15,13 @@ TLS = ssl.create_default_context(cafile=certifi.where())
 AGENTE = {"User-Agent": "ruta-vmp-bcn/0.1"}
 OVERPASS = "https://overpass-api.de/api/interpreter"
 CKAN = "https://opendata-ajuntament.barcelona.cat/data/api/3/action/package_show?id="
+# Sant Just y Sant Joan Despí no se pidieron, pero son el único paso hacia Sant Feliu.
+MUNICIPIOS = {"08019": "Barcelona", "08101": "L'Hospitalet de Llobregat", "08077": "Esplugues de Llobregat",
+              "08073": "Cornellà de Llobregat", "08217": "Sant Joan Despí", "08221": "Sant Just Desvern",
+              "08211": "Sant Feliu de Llobregat", "08194": "Sant Adrià de Besòs", "08245": "Santa Coloma de Gramenet",
+              "08015": "Badalona"}
 CONSULTA = """[out:json][timeout:240];
-rel["boundary"="administrative"]["ine:municipio"="08019"]->.muni;
+rel["boundary"="administrative"]["ine:municipio"~"^(MUNICIPIOS)$"]->.muni;
 .muni map_to_area->.a;
 way(area.a)[highway]->.vias;
 .muni out geom;
@@ -32,7 +37,7 @@ def pedir(url, cuerpo=None):
 
 def main():
     DATOS.mkdir(exist_ok=True)
-    osm = pedir(OVERPASS, urllib.parse.urlencode({"data": CONSULTA}).encode())
+    osm = pedir(OVERPASS, urllib.parse.urlencode({"data": CONSULTA.replace("MUNICIPIOS", "|".join(MUNICIPIOS))}).encode())
     leido = json.loads(osm)
     # Overpass responde 200 aunque la consulta se corte a medias: lo avisa en "remark".
     if leido.get("remark") or len(leido["elements"]) < 100_000:

@@ -1,32 +1,78 @@
-// Direcciones de Barcelona: CartoCiudad (IGN) para portales y Photon (OSM) para lugares.
-const CAJA = "2.05,41.31,2.23,41.47";
+// Direcciones de Barcelona y alrededores: CartoCiudad (IGN) para portales y Photon (OSM) para lugares.
+const CAJA = "2.02,41.31,2.29,41.50";
+const serie = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => `0${a + i}`);
+// [código INE, nombre, cómo se escribe sin acentos, códigos postales]
+const MUNICIPIOS = [
+  ["08019", "Barcelona", "barcelona", serie(8001, 8042)],
+  ["08101", "L'Hospitalet de Llobregat", "(?:l'?\\s?)?hospitalet(?: de llobregat)?", serie(8901, 8908)],
+  ["08015", "Badalona", "badalona", serie(8910, 8918)],
+  ["08245", "Santa Coloma de Gramenet", "(?:santa|sta\\.?) coloma(?: de gramenet)?", serie(8921, 8924)],
+  ["08194", "Sant Adrià de Besòs", "sant? adria(?: de[l]? besos)?", ["08930"]],
+  ["08073", "Cornellà de Llobregat", "cornella(?: de llobregat)?", ["08940"]],
+  ["08077", "Esplugues de Llobregat", "esplugues(?: de llobregat)?", ["08950"]],
+  ["08221", "Sant Just Desvern", "sant? just(?: desvern)?", ["08960"]],
+  ["08217", "Sant Joan Despí", "sant? joan despi", ["08970"]],
+  ["08211", "Sant Feliu de Llobregat", "sant? feliu(?: de llobregat)?", ["08980"]],
+].map(([ine, nombre, patron, cp]) => ({ ine, nombre, cp, patron }));
+const BARCELONA = MUNICIPIOS[0];
+
+// CartoCiudad no encuentra "Provença" pero sí "Provenca".
+const llano = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("’", "'").trim();
+
+// "carrer de mar 20, badalona" -> calle y municipio. Hace falta coma o número: "carrer de badalona" es una calle.
+export function separar(texto) {
+  const t = llano(texto);
+  for (const m of MUNICIPIOS) {
+    const r = t.match(new RegExp(`^(.*(?:,|\\d[a-z]?))\\s*(?:en |a )?${m.patron}$`));
+    if (r) return { calle: r[1].replace(/[,\s]+$/, ""), municipio: m };
+  }
+  return { calle: t, municipio: null };
+}
 
 async function pedir(url, señal) {
-  const r = await fetch(url, { signal: señal });
+  // Si un servicio se cuelga, no debe retener los resultados del otro.
+  const tarde = new Promise((_, mal) => setTimeout(mal, 3000, new Error("Tarda demasiado")));
+  const r = await Promise.race([fetch(url, { signal: señal }), tarde]);
   if (!r.ok) throw new Error(r.status);
   return r.json();
 }
 const bonito = (s) => s.toLowerCase().replaceAll('"', "'").replace(/(^|[\s(·'-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase());
+// Hay una calle Major en casi cada municipio: fuera de Barcelona el nombre siempre dice cuál es.
+const situar = (nombre, m) => m === BARCELONA ? nombre : `${nombre}, ${m.nombre}`;
 
-async function portales(texto, señal) {
-  const q = /barcelona/i.test(texto) ? texto : `${texto}, Barcelona`;
-  const l = await pedir(`https://www.cartociudad.es/geocoder/api/geocoder/candidates?limit=6&q=${encodeURIComponent(q)}`, señal);
-  return l.filter((c) => c.muniCode === "08019" && c.lat && c.type === "portal")
-    .map((c) => ({ nombre: bonito(c.address.split(",")[0]), detalle: c.postalCode ?? "", punto: [c.lng, c.lat] }));
+async function candidatos(q, municipios, señal, filtro = "") {
+  const l = await pedir(`https://www.cartociudad.es/geocoder/api/geocoder/candidates?limit=6&q=${encodeURIComponent(q)}${filtro}`, señal);
+  return l.filter((c) => c.lat && c.type === "portal").flatMap((c) => {
+    const m = municipios.find((x) => x.ine === c.muniCode);
+    return m ? [{ nombre: situar(bonito(c.address.split(/,| \(/)[0]), m), detalle: c.postalCode ?? "", punto: [c.lng, c.lat] }] : [];
+  });
 }
-async function lugares(texto, señal) {
-  const l = await pedir(`https://photon.komoot.io/api/?limit=5&bbox=${CAJA}&q=${encodeURIComponent(texto)}`, señal);
-  return l.features.filter((f) => f.properties.city === "Barcelona").map(({ properties: p, geometry }) => {
+async function portales(calle, municipios, señal) {
+  const l = await candidatos(calle, municipios, señal, `&cod_postal_filter=${municipios.flatMap((m) => m.cp)}`);
+  // Sin ese número exacto, los más cercanos de la calle.
+  return l.length || municipios.length > 1 ? l : candidatos(`${calle}, ${municipios[0].nombre}`, municipios, señal);
+}
+async function lugares(texto, municipio, señal) {
+  const l = await pedir(`https://photon.komoot.io/api/?limit=8&bbox=${CAJA}&q=${encodeURIComponent(texto)}`, señal);
+  return l.features.flatMap(({ properties: p, geometry }) => {
+    const m = MUNICIPIOS.find((x) => llano(x.nombre) === llano(p.city ?? ""));
     const calle = [p.street, p.housenumber].filter(Boolean).join(" ");
-    return { nombre: p.name ?? calle, detalle: [p.name && calle, p.district].filter(Boolean).join(", "), punto: geometry.coordinates };
-  }).filter((x) => x.nombre);
+    if (!m || (municipio && m !== municipio) || !(p.name || calle)) return [];
+    return [{ nombre: situar(p.name ?? calle, m), detalle: [p.name && calle, p.district].filter(Boolean).join(", "), punto: geometry.coordinates }];
+  });
 }
 
 export async function buscar(texto, señal) {
-  const res = await Promise.allSettled([portales(texto, señal), lugares(texto, señal)]);
+  const { calle, municipio } = separar(texto);
+  const grupos = municipio ? [[municipio]] : [[BARCELONA], MUNICIPIOS.slice(1)];
+  const res = await Promise.allSettled([lugares(texto, municipio, señal), ...grupos.map((g) => portales(calle, g, señal))]);
   señal.throwIfAborted();
-  if (res.every((r) => r.status === "rejected")) throw new Error("El buscador no responde. Puedes tocar el punto en el mapa.");
-  const [a, b] = res.map((r) => r.value ?? []);
-  // Con número se busca un portal; sin él, un lugar o una calle.
-  return (/\d/.test(texto) ? [...a, ...b] : [...b, ...a]).slice(0, 7);
+  if (res.some((r) => r.status === "rejected") && !res.some((r) => r.value?.length)) {
+    throw new Error("El buscador no responde bien. Prueba con calle, número y municipio, o toca el punto en el mapa.");
+  }
+  const [b, a, otros = []] = res.map((r) => r.value ?? []);
+  // Sin municipio, se alternan los de Barcelona y los de fuera para que se vean ambos.
+  const direcciones = Array.from({ length: Math.max(a.length, otros.length) }, (_, i) => [a[i], otros[i]]).flat().filter(Boolean);
+  const todos = /\d/.test(calle) ? [...direcciones, ...b] : [...b, ...direcciones];
+  return todos.filter((x, i) => todos.findIndex((y) => y.nombre === x.nombre && y.detalle === x.detalle) === i).slice(0, 8);
 }

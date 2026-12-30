@@ -2,6 +2,8 @@
 
 App web gratuita, sin servidor propio: calcula en el móvil la ruta más rápida en patinete (VMP) por vías permitidas.
 
+Cubre Barcelona, L'Hospitalet, Esplugues, Cornellà, Sant Feliu, Sant Just, Sant Joan Despí, Sant Adrià, Santa Coloma y Badalona. Lo que cambia en cada ordenanza está en `NORMAS` (`generador/reglas.py`). Fuera de Barcelona, muchas calles no tienen el límite de velocidad en OpenStreetMap y solo se usan a pie: al añadirlo allí, entran en la siguiente actualización.
+
 ## Abrirla en este ordenador
 
 ```powershell

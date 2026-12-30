@@ -5,7 +5,7 @@ import pathlib
 from collections import Counter, defaultdict
 
 import geo
-from reglas import CALZADAS, SIN_DATO, VETADAS, Municipal, a_pie, clasificar, excluido
+from reglas import CALZADAS, SIN_DATO, VETADAS, Municipal, a_pie, clasificar, excluido, norma_comun
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 DATOS, SALIDA = RAIZ / "datos", RAIZ / "web" / "datos"
@@ -28,6 +28,14 @@ def contraste(indice, linea):
         for lado in (0, 1):
             apoyo[lado] += any(SENTIDO[d][lado if igual else 1 - lado] for d, igual in tramos)
     return Municipal(True, *(a >= .5 * len(hallados) for a in apoyo))
+
+
+def un_solo_sentido(carriles, linea):
+    """¿Dice el Ayuntamiento que este carril bici es de un único sentido?"""
+    muestras = carriles.acompañan(linea, radio=8, paso=15)
+    # Dos carriles unidireccionales, uno hacia cada lado, equivalen a uno de doble sentido.
+    unico = [m for m in muestras if len({igual for _, igual in m}) == 1 and not any("bidireccional" in d.lower() for d, _ in m)]
+    return geo.longitud(linea) >= MINIMO_SENTIDO and len(unico) >= .7 * len(muestras)
 
 
 def dentro_de(anillos):
@@ -164,13 +172,17 @@ def main():
     nodos = {e["id"]: e for e in elementos if e["type"] == "node"}
     xy = {i: geo.utm(e["lon"], e["lat"]) for i, e in nodos.items()}
     vias = [e for e in elementos if e["type"] == "way"]
-    limite = next(e for e in elementos if e["type"] == "relation" and e["tags"].get("boundary") == "administrative")
-    borde = []
-    for m in limite["members"]:
-        if m["type"] == "way":
-            pts = [geo.utm(p["lon"], p["lat"]) for p in m["geometry"]]
-            borde += zip(pts, pts[1:])
-    dentro = dentro_de(borde)
+    zonas = {}
+    for e in elementos:
+        if e["type"] == "relation" and e["tags"].get("boundary") == "administrative":
+            borde = []
+            for m in e["members"]:
+                if m["type"] == "way":
+                    pts = [geo.utm(p["lon"], p["lat"]) for p in m["geometry"]]
+                    borde += zip(pts, pts[1:])
+            zonas[e["tags"]["ine:municipio"]] = dentro_de(borde)
+    municipio = {n: next((m for m, dentro in zonas.items() if dentro(xy[n])), None)
+                 for n in {n for w in vias for n in w["nodes"]}}
 
     lineas = {w["id"]: [xy[n] for n in w["nodes"]] for w in vias}
     calles30 = geo.Indice(geo.leer_shp(DATOS / "calles30.shp"))
@@ -178,7 +190,7 @@ def main():
     calzadas = geo.Indice((w["tags"]["name"], [lineas[w["id"]]]) for w in vias
                           if w["tags"]["highway"] in CALZADAS | VETADAS and "name" in w["tags"])
 
-    red, features, informe = [], [], defaultdict(list)
+    red, features, informe, balance = [], [], defaultdict(list), defaultdict(Counter)
     for w in vias:
         t, linea = w["tags"], lineas[w["id"]]
         via = t["highway"]
@@ -187,19 +199,20 @@ def main():
         if via == "pedestrian" and "name" in t and t.get("area") != "yes":
             cerca = calzadas.acompañan(linea, radio=30, paso=15, al_lado=True)
             paseo = sum(any(d == t["name"] for d, _ in m) for m in cerca) >= .5 * max(1, len(cerca))
-        tramo = clasificar(t, muni, paseo)
+        municipios = {municipio[n] for n in w["nodes"]} - {None}
+        if not municipios:
+            continue
+        tramo = clasificar(t, muni, paseo, norma_comun(municipios))
         avisos = list(tramo.avisos)
         if via == "cycleway" and tramo.ida and tramo.vuelta and t.get("cycleway") not in ("crossing", "traffic_island"):
             # El Ayuntamiento anota "unidireccional" o "bidireccional" en cada carril bici.
-            muestras = carriles.acompañan(linea, radio=8, paso=15)
-            un_sentido = [m for m in muestras if m and not any("bidireccional" in d.lower() for d, _ in m)]
-            if geo.longitud(linea) >= MINIMO_SENTIDO and len(un_sentido) >= .7 * len(muestras):
+            if un_solo_sentido(carriles, linea):
                 tramo = excluido("Contradicción: OSM lo da de doble sentido y el Ayuntamiento de uno solo")
                 avisos.append("conflicto")
-        # Trozos de la vía dentro del municipio (la normativa verificada solo vale en Barcelona).
+        # Trozos de la vía dentro de los municipios cuya normativa se ha revisado.
         trozos, actual = [], []
         for n in w["nodes"]:
-            if dentro(xy[n]):
+            if municipio[n]:
                 actual.append(n)
             else:
                 trozos.append(actual)
@@ -207,6 +220,8 @@ def main():
         trozos = [x for x in trozos + [actual] if len(x) > 1]
         if not trozos:
             continue
+        for m in municipios:
+            balance[m]["si" if tramo.permitido else "sin dato" if "sin_limite" in avisos else "no"] += geo.longitud(linea) / 1000 / len(municipios)
         metros = sum(geo.longitud([xy[n] for n in x]) for x in trozos)
         ficha = {"id": w["id"], "n": t.get("name", ""), "t": tramo.tipo, "v": max(tramo.ida, tramo.vuelta),
                  "s": 0 if tramo.ida and tramo.vuelta else 1 if tramo.ida else -1,
@@ -290,6 +305,7 @@ def main():
         "km": {k: round(v, 1) for k, v in km.items()},
         "conectado": round(sum(a[5] for a in rodables if a[0] in principal and a[1] in principal) / total, 3),
         "km_sueltos": round(sueltos, 1),
+        "municipios": {m: {k: round(v) for k, v in c.items() if k != "no"} for m, c in sorted(balance.items())},
         "avisos": {k: {"tramos": len(v), "km": round(sum(x[3] for x in v) / 1000, 1)} for k, v in informe.items()},
     }
     SALIDA.mkdir(parents=True, exist_ok=True)

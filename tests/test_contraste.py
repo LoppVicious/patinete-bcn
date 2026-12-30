@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "generador"))
 import geo
-from generar import contraste
+from generar import contraste, un_solo_sentido
 from reglas import Municipal
 
 
@@ -19,6 +19,16 @@ class Contraste(unittest.TestCase):
 
     def test_tramo_corto_no_decide_sentido(self):
         self.assertEqual(contraste(self.indice, [(50, 3), (44, 3)]), Municipal(True, True, True))
+
+    def test_carriles_bici_de_un_sentido(self):
+        ida = ("Carril bici unidireccional 1", [[(0, 0), (100, 0)]])
+        vuelta = ("Carril bici unidireccional 2", [[(100, 4), (0, 4)]])
+        doble = ("Carril bici bidireccional", [[(0, 0), (100, 0)]])
+        linea = [(0, 2), (100, 2)]
+        self.assertTrue(un_solo_sentido(geo.Indice([ida]), linea))
+        self.assertFalse(un_solo_sentido(geo.Indice([ida, vuelta]), linea))
+        self.assertFalse(un_solo_sentido(geo.Indice([doble]), linea))
+        self.assertFalse(un_solo_sentido(geo.Indice([]), linea))
 
     def test_prolongacion_no_va_al_lado(self):
         self.assertEqual(self.indice.acompañan([(105, 0), (115, 0)], 30, 15, al_lado=True), [[]])

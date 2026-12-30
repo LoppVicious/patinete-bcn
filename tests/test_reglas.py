@@ -3,12 +3,12 @@ import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "generador"))
-from reglas import Municipal, clasificar
+from reglas import NORMAS, Municipal, clasificar, norma_comun
 
 
-def c(highway, muni=Municipal(), paseo=False, **t):
+def c(highway, muni=Municipal(), paseo=False, norma=NORMAS["08019"], **t):
     t = {k.replace("__", ":"): v for k, v in t.items()}
-    return clasificar({"highway": highway, **t}, muni, paseo)
+    return clasificar({"highway": highway, **t}, muni, paseo, norma)
 
 
 def v(tramo):
@@ -83,6 +83,27 @@ class Sentidos(unittest.TestCase):
     def test_carril_bici_no_supera_el_limite_de_la_calle(self):
         self.assertEqual(v(c("living_street", maxspeed="10", oneway="yes", cycleway__left="lane", cycleway__left__oneway="no")), (10, 10))
         self.assertEqual(v(c("secondary", maxspeed="50", oneway="yes", cycleway="lane")), (25, 0))
+
+    def test_normas_de_cada_municipio(self):
+        for ine, norma in NORMAS.items():
+            bcn = ine == "08019"
+            with self.subTest(ine):
+                self.assertEqual(c("pedestrian", name="Carrer Major", norma=norma).permitido, bcn)
+                self.assertEqual(c("residential", maxspeed="30", motor_vehicle="no", norma=norma).permitido, bcn)
+                self.assertEqual(v(c("residential", maxspeed="30", norma=norma)), (25, 25))
+                self.assertFalse(c("residential", norma=norma).permitido)
+                self.assertFalse(c("residential", maxspeed="50", norma=norma).permitido)
+        self.assertEqual(c("living_street", norma=NORMAS["08015"]).ida, 10)
+        self.assertEqual(c("living_street", norma=NORMAS["08077"]).ida, 20)
+
+    def test_red_basica_de_cornella(self):
+        cornella = NORMAS["08073"]
+        self.assertFalse(c("secondary", maxspeed="30", norma=cornella).permitido)
+        self.assertEqual(v(c("secondary", maxspeed="30", cycleway="track", norma=cornella)), (25, 25))
+
+    def test_en_el_limite_manda_la_norma_mas_estricta(self):
+        n = norma_comun(["08019", "08073"])
+        self.assertEqual((n.peatonal, n.plataforma, n.basica), (False, 10, False))
 
     def test_direccion_unica(self):
         self.assertEqual(v(c("residential", maxspeed="30", oneway="yes")), (25, 0))
