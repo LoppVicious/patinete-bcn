@@ -35,6 +35,8 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 #sugerencias { border-top: 1px solid var(--linea); padding: 6px 0 10px; max-height: 50dvh; overflow: auto; overscroll-behavior: contain; }
 #sugerencias button { width: 100%; min-height: 54px; padding: 7px 18px 7px 56px; }
 #sugerencias button:hover, #sugerencias button:focus-visible { background: #f3f6fa; outline-offset: -3px; }
+#sugerencias .casa { display: flex; } #sugerencias .casa button:first-child { flex: 1; }
+#sugerencias .casa .cambiar { width: auto; padding: 7px 18px; color: var(--azul); font-size: 15px; }
 #sugerencias small { display: block; color: var(--gris); font-size: 14px; }
 #sugerencias p { margin: 0; padding: 10px 18px 10px 56px; color: var(--gris); }
 #mensaje { width: fit-content; max-width: 100%; margin: 10px auto 0; padding: 9px 16px; border-radius: 20px; background: #fff; box-shadow: var(--sombra); font-size: 15px; pointer-events: auto; }

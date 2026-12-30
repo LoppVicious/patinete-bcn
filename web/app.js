@@ -322,9 +322,15 @@ let espera, corte, activo;
 const elecciones = new WeakMap();
 function cerrar() {
   clearTimeout(espera);
+  espera = null;
   corte?.abort();
   $("sugerencias").hidden = true;
   $("viaje").classList.remove("buscando");
+  if (anotando) {
+    activo.placeholder = anotando.placeholder;
+    activo.value = activo === $("origen") ? salida?.nombre ?? "" : "";
+    anotando = null;
+  }
   elecciones.get(activo)?.dejar();
 }
 // Al salir los resultados, solo se ven ellos y el campo que se está escribiendo.
@@ -336,23 +342,62 @@ function resultados(...hijos) {
 }
 const nota = (texto) => resultados(crear("p", { textContent: texto }));
 
+function opcion(l, alElegir) {
+  const b = crear("button", { type: "button", textContent: l.nombre }), li = crear("li");
+  b.append(crear("small", { textContent: l.detalle }));
+  b.onclick = alElegir;
+  li.append(b);
+  return li;
+}
+
+// --- Casa ---
+// Se guarda solo en este dispositivo: la web es pública y la dirección no debe estar en ella.
+let casa = null, anotando = null; // anotando: se está escribiendo la dirección de casa en el campo activo
+try { const c = JSON.parse(localStorage.getItem("casa")); if (Array.isArray(c?.punto)) casa = c; } catch { /* sin almacenamiento */ }
+function filaCasa(campo) {
+  if (!casa) return opcion({ nombre: "Añadir casa", detalle: "Se guarda solo en este dispositivo" }, () => anotarCasa(campo));
+  const li = opcion(casa, () => { cerrar(); elegir(campo, { nombre: casa.nombre, punto: casa.punto }); });
+  const otra = crear("button", { type: "button", className: "cambiar", textContent: "Cambiar" });
+  otra.setAttribute("aria-label", "Cambiar la dirección de casa");
+  otra.onclick = () => anotarCasa(campo);
+  li.className = "casa";
+  li.append(otra);
+  return li;
+}
+function ofrecerCasa(campo) {
+  $("sugerencias").replaceChildren(filaCasa(campo));
+  $("sugerencias").hidden = false;
+}
+function anotarCasa(campo) {
+  activo = campo;
+  anotando = { placeholder: campo.placeholder };
+  campo.value = "";
+  campo.placeholder = "Dirección de tu casa";
+  campo.focus();
+  nota("Escribe calle, número y municipio, y elígela.");
+}
+function guardarCasa(campo, l) {
+  casa = { nombre: "Casa", detalle: l.nombre, punto: l.punto };
+  try { localStorage.setItem("casa", JSON.stringify(casa)); avisar("Casa guardada en este dispositivo."); } catch { avisar("No se ha podido guardar: se perderá al cerrar."); }
+  ofrecerCasa(campo);
+}
+
 async function sugerir(campo) {
   const texto = campo.value.trim();
+  espera = null;
   corte?.abort();
   corte = new AbortController();
   const { signal } = corte;
+  if (!anotando && texto.toLowerCase() === "casa") return resultados(filaCasa(campo));
   nota("Buscando…");
   try {
     const lista = await buscar(texto, signal);
     if (!lista.length) return nota("Sin resultados. Prueba con calle, número y municipio.");
-    resultados(...lista.map((l) => {
-      const b = crear("button", { type: "button", textContent: l.nombre });
-      b.append(crear("small", { textContent: l.detalle }));
-      b.onclick = () => { cerrar(); elegir(campo, l); };
-      const li = crear("li");
-      li.append(b);
-      return li;
-    }));
+    resultados(...lista.map((l) => opcion(l, () => {
+      const usar = anotando ? guardarCasa : elegir;
+      cerrar();
+      usar(campo, l);
+    })));
   } catch (e) {
     if (!signal.aborted) nota(e.message);
   }
@@ -364,11 +409,13 @@ function elegir(campo, l) {
 }
 function preparar(campo, elegir, dejar = () => {}) {
   elecciones.set(campo, { elegir, dejar });
-  campo.onfocus = () => { if (activo !== campo) cerrar(); activo = campo; campo.select(); };
+  campo.onfocus = () => { if (activo !== campo) cerrar(); activo = campo; campo.select(); if (!anotando) ofrecerCasa(campo); };
   campo.oninput = () => {
     clearTimeout(espera);
+    espera = null;
     corte?.abort();
     activo = campo;
+    if (!$("viaje").classList.contains("buscando")) $("sugerencias").hidden = true;
     if (campo.value.trim().length >= 4) espera = setTimeout(sugerir, 450, campo);
     else { $("sugerencias").hidden = true; $("viaje").classList.remove("buscando"); }
   };
@@ -376,13 +423,14 @@ function preparar(campo, elegir, dejar = () => {}) {
 preparar($("origen"), salirDe);
 preparar($("parada"), añadir);
 $("origen").addEventListener("input", () => {
-  if (salida) { const texto = $("origen").value; salirDe(null); $("origen").value = texto; }
+  if (salida && !anotando) { const texto = $("origen").value; salirDe(null); $("origen").value = texto; }
 });
 $("viaje").onsubmit = (e) => {
   e.preventDefault();
   const primera = $("sugerencias").querySelector("button");
-  if (!$("sugerencias").hidden && primera) primera.click();
-  else if (activo && !(activo === $("origen") && salida) && activo.value.trim().length >= 3) { clearTimeout(espera); sugerir(activo); }
+  // Con texto recién escrito, lo que se ve aún es de la búsqueda anterior.
+  if (!espera && !$("sugerencias").hidden && primera) primera.click();
+  else if (activo && (anotando || !(activo === $("origen") && salida)) && activo.value.trim().length >= 3) { clearTimeout(espera); sugerir(activo); }
 };
 $("invertir").onclick = () => {
   cerrar();
