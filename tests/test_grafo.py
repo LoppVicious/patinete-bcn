@@ -1,9 +1,13 @@
 """Comprueba el grafo generado contra las etiquetas crudas de OSM, sin pasar por reglas.py."""
 import json
 import pathlib
+import sys
 import unittest
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ / "generador"))
+import geo
+
 FUERA = {"motorway", "motorway_link", "trunk", "trunk_link", "steps", "track", "busway", "bus_guideway",
          "construction", "proposed", "corridor", "elevator", "platform", "bridleway"}
 
@@ -15,7 +19,10 @@ def lee(ruta):
 class Grafo(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.vias = {e["id"]: e for e in lee("datos/osm.json")["elements"] if e["type"] == "way"}
+        elementos = lee("datos/osm.json")["elements"]
+        cls.vias = {e["id"]: e for e in elementos if e["type"] == "way"}
+        cls.puntos = {e["id"]: geo.utm(e["lon"], e["lat"]) for e in elementos if e["type"] == "node"}
+        cls.calles30 = geo.Indice(geo.leer_shp(RAIZ / "datos/calles30.shp"))
         red = lee("web/datos/red.json")
         cls.nodos, cls.todas, cls.tabla = red["osm"], red["aristas"], red["vias"]
         cls.aristas = [a for a in cls.todas if a[2] or a[3]]
@@ -36,7 +43,10 @@ class Grafo(unittest.TestCase):
             if t["highway"] in ("footway", "path"):
                 self.assertEqual(t.get("bicycle"), "designated", aviso)
             elif t["highway"] not in ("cycleway", "pedestrian") and not self.carril(t):
-                self.assertLessEqual(int(t.get("maxspeed", "30")), 30, aviso)
+                if int(t.get("maxspeed", "30")) > 30:  # solo si el Ayuntamiento dice 30 justo ahí
+                    linea = [self.puntos[n] for n in self.vias[self.tabla[a[7]][0]]["nodes"]]
+                    m = self.calles30.acompañan(linea, 5, 15)
+                    self.assertGreaterEqual(sum(map(bool, m)), .7 * len(m), aviso)
                 self.assertNotEqual(t.get("tunnel"), "yes", aviso)
 
     def test_nunca_en_sentido_contrario(self):

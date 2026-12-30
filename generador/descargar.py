@@ -45,7 +45,8 @@ def main():
     (DATOS / "osm.json").write_bytes(osm)
     fechas = {"osm": leido["osm3s"]["timestamp_osm_base"]}
 
-    for conjunto, destino in (("carrers-30-bcn", "calles30"), ("carril-bici", "carril_bici")):
+    for conjunto, destino in (("carrers-30-bcn", "calles30"), ("carril-bici", "carril_bici"),
+                              ("carrers-plataforma-unica-bcn", "plataforma_unica"), ("carrers-vianants-bcn", "vianants")):
         recursos = json.loads(pedir(CKAN + conjunto))["result"]["resources"]
         # Los nombres empiezan por "2026_3T_...", así que el mayor es el más reciente.
         ultimo = max((r for r in recursos if r["name"][:4].isdigit() and r["name"][5:7] in ("1T", "2T", "3T", "4T")

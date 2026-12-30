@@ -47,6 +47,41 @@ class Velocidades(unittest.TestCase):
         self.assertEqual(v(c("living_street", maxspeed="10")), (10, 10))
         self.assertEqual(v(c("cycleway", segregated="yes")), (25, 25))
 
+    def test_carril_bici_de_asfalto(self):
+        self.assertEqual(v(c("cycleway", surface="asphalt")), (25, 25))
+        for t in (dict(foot="yes"), dict(segregated="no"), dict(footway="sidewalk")):
+            self.assertEqual(v(c("cycleway", surface="asphalt", **t)), (10, 10))
+
+    def test_capas_del_ayuntamiento(self):
+        unica, vianants = Municipal(unica=True), Municipal(vianants=True)
+        self.assertEqual(v(c("residential", unica)), (20, 20))
+        self.assertEqual(v(c("residential", unica, maxspeed="30")), (20, 20))
+        self.assertEqual(v(c("residential", unica, maxspeed="10")), (10, 10))
+        self.assertFalse(c("residential", unica, maxspeed="50").permitido)
+        self.assertEqual(v(c("residential", vianants)), (10, 10))
+        self.assertEqual(v(c("residential", vianants, maxspeed="30")), (10, 10))
+
+    def test_el_limite_oficial_manda_solo_si_es_la_misma_calle(self):
+        igual, cerca = Municipal(True, exacta=True), Municipal(True)
+        self.assertEqual(v(c("tertiary", igual, maxspeed="50")), (25, 25))
+        self.assertFalse(c("tertiary", cerca, maxspeed="50").permitido)
+        for t in (c("primary", igual, maxspeed="50"), c("secondary_link", igual, maxspeed="50"),
+                  c("tertiary", igual, maxspeed="50", name="Carretera del Tibidabo"),
+                  c("unclassified", igual, maxspeed="50", lanes="3", oneway="yes")):
+            self.assertFalse(t.permitido, t)
+
+    def test_via_principal_que_no_consta(self):
+        self.assertFalse(c("secondary", maxspeed="30", lanes="2", oneway="yes").permitido)
+        self.assertTrue(c("secondary", maxspeed="30", lanes="1", oneway="yes").permitido)
+        self.assertTrue(c("secondary", Municipal(True), maxspeed="30", lanes="2", oneway="yes").permitido)
+        self.assertTrue(c("secondary", maxspeed="30", norma=NORMAS["08101"]).permitido)
+
+    def test_horario_que_no_afecta_a_la_bici(self):
+        horario = {"access__conditional": "destination @ (Su 11:00-21:00)", "maxspeed": "30"}
+        self.assertTrue(c("residential", bicycle="yes", **horario).permitido)
+        self.assertFalse(c("residential", **horario).permitido)
+        self.assertFalse(c("residential", bicycle="yes", bicycle__conditional="no @ (Su)", maxspeed="30").permitido)
+
     def test_diez_en_acera_o_sin_dato(self):
         for t in (c("cycleway"), c("cycleway", segregated="yes", foot="yes"), c("cycleway", segregated="no"),
                   c("footway", bicycle="designated"), c("cycleway", segregated="yes", surface="paving_stones")):
@@ -62,8 +97,11 @@ class Velocidades(unittest.TestCase):
 
 class Peatonales(unittest.TestCase):
     def test_calle_si_zona_no(self):
-        self.assertEqual(v(c("pedestrian", name="Carrer de Petritxol")), (10, 10))
-        for t in (c("pedestrian", name="Plaça Reial"), c("pedestrian"), c("pedestrian", name="Rambla de Catalunya"),
+        self.assertEqual(v(c("pedestrian", Municipal(vianants=True), name="Carrer de Petritxol")), (10, 10))
+        self.assertFalse(c("pedestrian", name="Carrer interior de manzana").permitido)
+        self.assertEqual(v(c("pedestrian", name="Carrer del Consell de Cent", bicycle="designated")), (10, 10))
+        for t in (c("pedestrian", Municipal(vianants=True), name="Plaça Reial"), c("pedestrian"),
+                  c("pedestrian", Municipal(vianants=True), name="Rambla de Catalunya"),
                   c("pedestrian", name="Carrer A", area="yes"), c("pedestrian", name="Carrer A", bicycle="no"),
                   c("pedestrian", name="Carrer A", access="private"), c("pedestrian", paseo=True, name="Carrer A")):
             self.assertFalse(t.permitido, t)
@@ -88,7 +126,7 @@ class Sentidos(unittest.TestCase):
         for ine, norma in NORMAS.items():
             bcn = ine == "08019"
             with self.subTest(ine):
-                self.assertEqual(c("pedestrian", name="Carrer Major", norma=norma).permitido, bcn)
+                self.assertEqual(c("pedestrian", Municipal(vianants=True), name="Carrer Major", norma=norma).permitido, bcn)
                 self.assertEqual(c("residential", maxspeed="30", motor_vehicle="no", norma=norma).permitido, bcn)
                 self.assertEqual(v(c("residential", maxspeed="30", norma=norma)), (25, 25))
                 self.assertFalse(c("residential", norma=norma).permitido)

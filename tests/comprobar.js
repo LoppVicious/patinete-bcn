@@ -12,6 +12,8 @@ for (const e of osm) {
   if (e.type === "way") vias.set(e.id, e);
   else if (e.type === "node") nodos.set(e.id, [e.lon, e.lat]);
 }
+// Calles que OSM da de más de 30 y el Ayuntamiento de 30: test_grafo.py las contrasta con el mapa oficial.
+const municipales = new Set(leer("../web/datos/avisos.json").municipal.map(([id]) => id));
 const clave = ([lon, lat]) => `${lon.toFixed(5)},${lat.toFixed(5)}`;
 for (const r of osm) if (r.type === "relation" && /^no_/.test(r.tags?.restriction ?? "")) {
   const de = (rol) => r.members.filter((m) => m.role === rol);
@@ -49,7 +51,7 @@ export function comprobar(r, nombre) {
     assert.ok(!["no", "private"].includes(t.access) && t.bicycle !== "no", aviso);
     const carril = Object.entries(t).some(([k, v]) => k.startsWith("cycleway") && /lane|track/.test(v));
     if (!carril) {
-      assert.ok(!(parseInt(t.maxspeed) > 30), aviso);
+      assert.ok(!(parseInt(t.maxspeed) > 30) || municipales.has(id), aviso);
       const [desde, hasta] = [avance(via, s.pts[0]), avance(via, s.pts.at(-1))];
       const cerrada = via.nodes[0] === via.nodes.at(-1);
       if (!cerrada && Math.abs(hasta - desde) > 2) {

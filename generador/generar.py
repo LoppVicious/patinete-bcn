@@ -3,6 +3,7 @@ import json
 import math
 import pathlib
 from collections import Counter, defaultdict
+from dataclasses import replace
 
 import geo
 from reglas import CALZADAS, SIN_DATO, VETADAS, Municipal, a_pie, clasificar, excluido, norma_comun
@@ -15,19 +16,25 @@ SEGUNDOS_SEMAFORO = 10
 SENTIDO = {"Dir 1": (True, False), "Dir -1": (False, True), "Dir 0": (True, True)}
 
 
+def consta(indice, linea, radio=10):
+    """¿Acompaña esa capa municipal a la vía en al menos el 70 % de su longitud?"""
+    muestras = indice.acompañan(linea, radio, paso=15)
+    return bool(muestras) and sum(map(bool, muestras)) >= .7 * len(muestras)
+
+
 def contraste(indice, linea):
     """Compara una vía de OSM con las calles 30 municipales que la acompañan."""
-    muestras = indice.acompañan(linea, radio=10, paso=15)
-    hallados = [m for m in muestras if m]
-    if len(hallados) < .7 * len(muestras) or not hallados:
+    if not consta(indice, linea):
         return SIN_DATO
+    hallados = [m for m in indice.acompañan(linea, radio=10, paso=15) if m]
+    exacta = consta(indice, linea, radio=5)
     if geo.longitud(linea) < MINIMO_SENTIDO:
-        return Municipal(True)
+        return Municipal(True, exacta=exacta)
     apoyo = [0, 0]
     for tramos in hallados:
         for lado in (0, 1):
             apoyo[lado] += any(SENTIDO[d][lado if igual else 1 - lado] for d, igual in tramos)
-    return Municipal(True, *(a >= .5 * len(hallados) for a in apoyo))
+    return Municipal(True, *(a >= .5 * len(hallados) for a in apoyo), exacta=exacta)
 
 
 def un_solo_sentido(carriles, linea):
@@ -187,6 +194,8 @@ def main():
     lineas = {w["id"]: [xy[n] for n in w["nodes"]] for w in vias}
     calles30 = geo.Indice(geo.leer_shp(DATOS / "calles30.shp"))
     carriles = geo.Indice(geo.leer_shp(DATOS / "carril_bici.shp"))
+    unicas = geo.Indice(geo.leer_shp(DATOS / "plataforma_unica.shp"))
+    vianants = geo.Indice(geo.leer_shp(DATOS / "vianants.shp"))
     calzadas = geo.Indice((w["tags"]["name"], [lineas[w["id"]]]) for w in vias
                           if w["tags"]["highway"] in CALZADAS | VETADAS and "name" in w["tags"])
 
@@ -194,7 +203,9 @@ def main():
     for w in vias:
         t, linea = w["tags"], lineas[w["id"]]
         via = t["highway"]
-        muni = contraste(calles30, linea) if via in CALZADAS or via == "pedestrian" else SIN_DATO
+        muni = SIN_DATO
+        if via in CALZADAS or via == "pedestrian":
+            muni = replace(contraste(calles30, linea), unica=consta(unicas, linea), vianants=consta(vianants, linea))
         paseo = False
         if via == "pedestrian" and "name" in t and t.get("area") != "yes":
             cerca = calzadas.acompañan(linea, radio=30, paso=15, al_lado=True)

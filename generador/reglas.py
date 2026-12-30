@@ -35,10 +35,13 @@ class Tramo:
 
 @dataclass(frozen=True)
 class Municipal:
-    """Lo que dice el conjunto "Carrers 30" sobre un tramo de OSM."""
+    """Lo que dicen los datos abiertos del Ayuntamiento sobre un tramo de OSM."""
     es30: bool = False
     ida: bool = True    # False = el Ayuntamiento contradice circular en ese sentido
     vuelta: bool = True
+    exacta: bool = False      # la calle 30 cae justo encima, no en una calzada paralela
+    unica: bool = False       # plataforma única
+    vianants: bool = False    # calle sin vehículos motorizados
 
 
 SIN_DATO = Municipal()
@@ -51,11 +54,12 @@ class Norma:
     plataforma: int = 10      # km/h en plataforma única
     basica: bool = True       # ¿se puede ir por la calzada de las vías principales de 30?
     fuente: str = ""
+    censo: bool = False       # ¿publica todas sus calles 30, de plataforma única y peatonales?
 
 
 # Varias ordenanzas solo abren las calles peatonales de más de 3 m libres. Como el ancho no consta, se excluyen.
 NORMAS = {
-    "08019": Norma(True, 20, fuente="OC 14 ter"),
+    "08019": Norma(True, 20, fuente="OC 14 ter", censo=True),
     "08015": Norma(fuente="modificación aprobada inicialmente, BOPB 13-6-2025, art. 18-bis-b"),
     "08073": Norma(basica=False, fuente="ordenanza de circulación de 3-9-2019, art. 12.2 y 12.10"),
     "08077": Norma(plataforma=20, fuente="BOPB 19-7-2019, art. 15 a 17"),
@@ -67,13 +71,15 @@ NORMAS = {
     "08245": Norma(plataforma=20, fuente="ordenanza de circulación de Santa Coloma, subsección 5a3"),
 }
 BARCELONA = NORMAS["08019"]
+FIABLES = {"residential", "unclassified", "tertiary", "secondary"}
 PRINCIPALES = {"primary", "primary_link", "secondary", "secondary_link", "tertiary", "tertiary_link"}
 
 
 def norma_comun(municipios):
     """La más estricta en cada punto, para las vías que pasan de un municipio a otro."""
     n = [NORMAS[m] for m in municipios]
-    return n[0] if len(n) == 1 else Norma(all(x.peatonal for x in n), min(x.plataforma for x in n), all(x.basica for x in n))
+    return n[0] if len(n) == 1 else Norma(all(x.peatonal for x in n), min(x.plataforma for x in n), all(x.basica for x in n),
+                                          censo=all(x.censo for x in n))
 
 
 def excluido(motivo, *avisos):
@@ -107,7 +113,9 @@ def _acceso_vetado(t):
     vmp = t.get("small_electric_vehicle") or t.get("electric_scooter")
     if vmp in ("no", "private"):
         return "Señalizado como prohibido para VMP"
-    if any(k + ":conditional" in t for k in ("access", "vehicle", "bicycle")):
+    # Si la bici tiene permiso propio, un horario para los demás vehículos no la afecta.
+    if "bicycle:conditional" in t or t.get("bicycle") not in ("yes", "designated") and any(
+            k + ":conditional" in t for k in ("access", "vehicle")):
         return "Acceso con horario o condiciones: no se puede asegurar"
     if t.get("bicycle") in ("no", "private", "dismount"):
         return "Prohibido a bicicletas en OSM; no consta permiso para VMP"
@@ -145,8 +153,9 @@ def _via_ciclista(t):
     vmax = velocidad(t.get("maxspeed")) or MAX_VMP
     compartida = t.get("foot") in ("yes", "designated", "permissive") or t.get("segregated") == "no"
     en_acera = t["highway"] != "cycleway" or t.get("footway") == "sidewalk" or t.get("surface") == "paving_stones"
-    if t["highway"] == "cycleway" and not compartida and not en_acera and (
-            t.get("segregated") == "yes" or t.get("foot") == "no"):
+    # En OSM un "cycleway" es solo para bicis salvo que se diga otra cosa; el asfalto descarta que sea acera.
+    if not compartida and not en_acera and (
+            t.get("segregated") == "yes" or t.get("foot") == "no" or t.get("surface") == "asphalt"):
         return min(vmax, MAX_VMP), "bici", "Carril bici separado de los peatones (OC 14 ter.3.b)"
     if compartida or en_acera:
         return min(vmax, 10), "bici_acera", "Carril bici en acera o junto a peatones (OC 14 ter.3.e)"
@@ -159,8 +168,14 @@ def _limite_calzada(t, muni, norma):
     valores = [velocidad(t[k]) for k in ("maxspeed", "maxspeed:forward", "maxspeed:backward") if k in t]
     if None in valores:
         return None, "Límite de velocidad ilegible en OSM", ()
+    unico = sentidos(t) != (True, True)
+    un_carril = t.get("lanes") == ("1" if unico else "2")
     if valores:
         limite = max(valores)
+        # El Ayuntamiento es quien fija el límite. No basta en carreteras, vías anchas o primarias ni ramales de enlace.
+        ancha = t.get("lanes", "1") not in (("1", "2") if unico else ("1", "2", "3"))
+        if limite > 30 and muni.exacta and via in FIABLES and not ancha and not (t.get("name") or "").startswith("Carretera"):
+            return 30, f"Calle 30 según el Ayuntamiento (OSM dice {limite} km/h)", ("municipal",)
         if limite > 30:
             if muni.es30:
                 return None, f"Contradicción: OSM dice {limite} km/h y el Ayuntamiento calle 30", ("conflicto",)
@@ -168,6 +183,8 @@ def _limite_calzada(t, muni, norma):
         if via == "living_street":
             limite = min(limite, norma.plataforma)
         dudoso = limite == 30 and via != "service" and not muni.es30
+        if dudoso and norma.censo and via in PRINCIPALES and not un_carril:
+            return None, "Vía principal que OSM da de 30 km/h y no consta entre las calles 30 del Ayuntamiento", ("conflicto",)
         return limite, f"Límite de {limite} km/h según OSM" + (" y Ayuntamiento" if muni.es30 else ""), (
             ("sin_confirmar",) if dudoso else ())
     if via == "living_street":
@@ -176,9 +193,8 @@ def _limite_calzada(t, muni, norma):
         return None, "Vía de servicio sin límite de velocidad conocido", ()
     if muni.es30:
         return 30, "Calle 30 según el Ayuntamiento", ("municipal",)
-    unico = sentidos(t) != (True, True)
-    if t.get("lanes") == ("1" if unico else "2"):
-        return 30, "Un solo carril por sentido: 30 km/h por norma (RGC 50.1.b)", ("deducido",)
+    if un_carril:
+        return 30, "Un solo carril por sentido: 30 km/h por norma (OC 11.2 y RGC 50.1.b)", ("deducido",)
     return None, "Límite de velocidad desconocido", ("sin_limite",)
 
 
@@ -224,6 +240,8 @@ def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
             return excluido("Zona peatonal que no consta como calle (OC 14 ter.2.f)")
         if paseo:
             return excluido("Paseo o acera junto a la calzada, no es una calle peatonal (OC 14 ter.2.f)")
+        if norma.censo and not (muni.vianants or muni.unica or muni.es30 or t.get("bicycle") in ("yes", "designated")):
+            return excluido("Peatonal en OSM, pero no consta entre las calles peatonales del Ayuntamiento")
         if t.get("tunnel") == "yes":
             return excluido("Túnel sin carril bici (RGC 38.4)")
         if not (ida or vuelta):
@@ -237,6 +255,10 @@ def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
         return excluido("Aparcamiento o acceso privado")
     bici = _carril_bici(t)
     limite, motivo, extra = _limite_calzada(t, muni, norma)
+    if muni.unica and (limite or 0) > 20 or muni.unica and "sin_limite" in extra:
+        limite, motivo, extra = 20, "Plataforma única según el Ayuntamiento: 20 km/h (OC 11.3)", ("municipal",)
+    elif muni.vianants and "sin_limite" in extra:
+        limite, extra = 10, ("municipal",)
     calzada = None
     if t.get("bicycle") == "use_sidepath":
         calzada = "Carril bici paralelo obligatorio: calzada excluida"
@@ -248,7 +270,7 @@ def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
         calzada, avisos = motivo, extra
     elif not (ida or vuelta):
         calzada, avisos = "Contradicción de sentido entre OSM y Ayuntamiento", ("conflicto",)
-    cerrada = t.get("motor_vehicle") in MOTOR_NO
+    cerrada = t.get("motor_vehicle") in MOTOR_NO or muni.vianants
     if calzada is None and (cerrada or t.get("lanes") == "1") and "designated" in (t.get("psv"), t.get("bus")):
         calzada, avisos = "Reservada al bus (OC 14 ter.2): no consta permiso para VMP", ()
     if calzada is None and cerrada and not norma.peatonal:

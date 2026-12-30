@@ -12,13 +12,17 @@ class Contraste(unittest.TestCase):
     indice = geo.Indice([("Dir 1", [[(0, 0), (100, 0)]])])
 
     def test_sentido_y_distancia(self):
-        self.assertEqual(contraste(self.indice, [(0, 3), (100, 3)]), Municipal(True, True, False))
-        self.assertEqual(contraste(self.indice, [(100, 3), (0, 3)]), Municipal(True, False, True))
+        self.assertEqual(contraste(self.indice, [(0, 3), (100, 3)]), Municipal(True, True, False, exacta=True))
+        self.assertEqual(contraste(self.indice, [(100, 3), (0, 3)]), Municipal(True, False, True, exacta=True))
         self.assertFalse(contraste(self.indice, [(0, 30), (100, 30)]).es30)
         self.assertFalse(contraste(self.indice, [(50, -50), (50, 50)]).es30)
 
     def test_tramo_corto_no_decide_sentido(self):
-        self.assertEqual(contraste(self.indice, [(50, 3), (44, 3)]), Municipal(True, True, True))
+        self.assertEqual(contraste(self.indice, [(50, 3), (44, 3)]), Municipal(True, True, True, exacta=True))
+
+    def test_calzada_paralela_no_es_exacta(self):
+        m = contraste(self.indice, [(0, 8), (100, 8)])
+        self.assertEqual((m.es30, m.exacta), (True, False))
 
     def test_carriles_bici_de_un_sentido(self):
         ida = ("Carril bici unidireccional 1", [[(0, 0), (100, 0)]])

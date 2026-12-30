@@ -5,7 +5,7 @@ export const rumbo = (a, b) => (Math.atan2((b[0] - a[0]) * KX, (b[1] - a[1]) * K
 const entre = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
 
 export const IMPRECISO = 60; // m: con peor precisión no se decide nada
-const LLEGADA = 25, ATRAS = 20, VENTANA = 150;
+const LLEGADA = 25, ATRAS = 20, CERCA = 60, VENTANA = 150;
 
 export class Seguimiento {
   constructor(etapa) {
@@ -98,7 +98,9 @@ export class Seguimiento {
   mover(p, precision, t) {
     if (precision > IMPRECISO) return this.estado({ impreciso: true });
     const margen = Math.max(30, precision + 15);
-    let q = this.iniciado ? this.#proyectar(p, this.s - ATRAS, this.s + VENTANA) : null;
+    // Primero lo inmediato: en una vuelta cerrada, la ida y la vuelta casi se tocan y no hay que saltarse el lazo.
+    let q = this.iniciado ? this.#proyectar(p, this.s - ATRAS, this.s + CERCA) : null;
+    if (q && (q.d > margen / 2 || q.s >= this.s + CERCA)) q = this.#proyectar(p, this.s - ATRAS, this.s + VENTANA);
     if (!q || q.d > margen) {
       // Fuera de la ventana: puede haber atajado y estar otra vez en la ruta, más adelante.
       const lejos = this.#proyectar(p, this.s, this.total);
