@@ -391,8 +391,10 @@ async function sugerir(campo) {
   if (!anotando && texto.toLowerCase() === "casa") return resultados(filaCasa(campo));
   nota("Buscando…");
   try {
-    const lista = await buscar(texto, signal);
-    if (!lista.length) return nota("Sin resultados. Prueba con calle, número y municipio.");
+    // Se ordena desde la última parada, que es donde estarás; si no hay, desde la salida o lo que se ve en el mapa.
+    const desde = campo === $("origen") ? null : (paradas.at(-1) ?? salida)?.punto;
+    const lista = await buscar(texto, signal, desde ?? mapa.getCenter().toArray(), !!desde);
+    if (!lista.length) return nota("Sin resultados. Prueba con otro nombre, o con calle, número y municipio.");
     resultados(...lista.map((l) => opcion(l, () => {
       const usar = anotando ? guardarCasa : elegir;
       cerrar();
@@ -416,7 +418,7 @@ function preparar(campo, elegir, dejar = () => {}) {
     corte?.abort();
     activo = campo;
     if (!$("viaje").classList.contains("buscando")) $("sugerencias").hidden = true;
-    if (campo.value.trim().length >= 4) espera = setTimeout(sugerir, 450, campo);
+    if (campo.value.trim().length >= 3) espera = setTimeout(sugerir, 450, campo);
     else { $("sugerencias").hidden = true; $("viaje").classList.remove("buscando"); }
   };
 }

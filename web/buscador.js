@@ -1,4 +1,8 @@
-// Direcciones de Barcelona y alrededores: CartoCiudad (IGN) para portales y Photon (OSM) para lugares.
+// Direcciones de Barcelona y alrededores: CartoCiudad (IGN) para portales y Photon (OSM) para otros lugares.
+// Los comercios van con la app (lugares.js).
+import { Lugares, llano } from "./lugares.js";
+import { distancia } from "./seguir.js";
+
 const CAJA = "2.02,41.31,2.29,41.50";
 const serie = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => `0${a + i}`);
 // [código INE, nombre, cómo se escribe sin acentos, códigos postales]
@@ -15,9 +19,6 @@ const MUNICIPIOS = [
   ["08211", "Sant Feliu de Llobregat", "sant? feliu(?: de llobregat)?", ["08980"]],
 ].map(([ine, nombre, patron, cp]) => ({ ine, nombre, cp, patron }));
 const BARCELONA = MUNICIPIOS[0];
-
-// CartoCiudad no encuentra "Provença" pero sí "Provenca".
-const llano = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("’", "'").trim();
 
 // "carrer de mar 20, badalona" -> calle y municipio. Hace falta coma o número: "carrer de badalona" es una calle.
 export function separar(texto) {
@@ -62,7 +63,44 @@ async function lugares(texto, municipio, señal) {
   });
 }
 
-export async function buscar(texto, señal) {
+// Se cargan con la primera búsqueda. Si fallan, las direcciones siguen funcionando y se reintenta en la siguiente.
+let comercios;
+function cargar() {
+  comercios ??= fetch("datos/lugares.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then((d) => new Lugares(d, (ine) => MUNICIPIOS.find((m) => m.ine === ine).nombre)).catch(() => { comercios = null; });
+  return comercios;
+}
+const lejos = (m) => m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1).replace(".", ",")} km`;
+const VIA = /^(carrer|calle|c\/|avinguda|avenida|av\.?|avda\.?|passeig|paseo|pg\.?|placa|plaza|pl\.?|ronda|rambla|travessera|gran via|via|cami|camino|passatge|pasaje) /;
+
+// `cerca`: desde dónde se ordena por cercanía. `medir`: si es la salida y tiene sentido decir la distancia.
+export async function buscar(texto, señal, cerca = [2.17, 41.3873], medir = false) {
+  const propios = (await cargar())?.buscar(texto, cerca) ?? { tipo: false, lugares: [] };
+  señal.throwIfAborted();
+  const sitios = propios.lugares.map((l) => ({
+    seguro: l.seguro, exacto: l.exacto, marca: `${l.nombre}|${l.tipo}`, nombre: situar(l.nombre, MUNICIPIOS.find((m) => m.ine === l.ine)), punto: l.punto,
+    detalle: [l.tipo, medir && lejos(l.metros), l.calle].filter(Boolean).join(" · "),
+  }));
+  const mostrar = (l) => l.map(({ nombre, detalle, punto }) => ({ nombre, detalle, punto }));
+  // Se pide una clase de sitio: los más cercanos, sin consultar a nadie.
+  if (propios.tipo) return mostrar(sitios);
+  // Lo mismo si es una cadena: varios sitios de la misma clase con idéntico nombre.
+  const cadena = sitios.filter((s) => s.seguro && s.marca === sitios[0].marca);
+  if (cadena.length >= 3) return mostrar([...cadena, ...sitios.filter((s) => !cadena.includes(s))]);
+  const esVia = /\d/.test(texto) || VIA.test(llano(texto));
+  let direcciones = [];
+  try { direcciones = await buscarDirecciones(texto, señal); } catch (e) {
+    if (señal.aborted || !sitios.length) throw e;
+  }
+  // Si muchos sitios distintos se llaman igual, es que toman el nombre de un barrio o monumento, y ese va antes.
+  const iguales = sitios.filter((s) => s.exacto), exactos = iguales.length <= 2 ? iguales : [];
+  const otros = sitios.filter((s) => !exactos.includes(s));
+  const repetido = (d) => sitios.some((s) => llano(s.nombre) === llano(d.nombre) && distancia(s.punto, d.punto) < 200);
+  direcciones = direcciones.filter((d) => !repetido(d));
+  return mostrar(esVia ? [...direcciones, ...sitios] : [...exactos, ...direcciones.slice(0, 2), ...otros.slice(0, 5), ...direcciones.slice(2), ...otros.slice(5)]).slice(0, 12);
+}
+
+async function buscarDirecciones(texto, señal) {
   const { calle, municipio } = separar(texto);
   const grupos = municipio ? [[municipio]] : [[BARCELONA], MUNICIPIOS.slice(1)];
   const res = await Promise.allSettled([lugares(texto, municipio, señal), ...grupos.map((g) => portales(calle, g, señal))]);

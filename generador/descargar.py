@@ -28,6 +28,11 @@ way(area.a)[highway]->.vias;
 .vias out body;
 node(w.vias); out body qt;
 rel(bw.vias)[type=restriction]; out body;"""
+LUGARES = """[out:json][timeout:240];
+rel["boundary"="administrative"]["ine:municipio"~"^(MUNICIPIOS)$"];
+map_to_area->.a;
+nwr(area.a)[name][~"^(shop|amenity|tourism|leisure|office|healthcare|craft)$"~"."];
+out tags center qt;"""
 
 
 def pedir(url, cuerpo=None):
@@ -35,14 +40,20 @@ def pedir(url, cuerpo=None):
         return r.read()
 
 
-def main():
-    DATOS.mkdir(exist_ok=True)
-    osm = pedir(OVERPASS, urllib.parse.urlencode({"data": CONSULTA.replace("MUNICIPIOS", "|".join(MUNICIPIOS))}).encode())
+def bajar_osm(consulta, archivo, minimo):
+    osm = pedir(OVERPASS, urllib.parse.urlencode({"data": consulta.replace("MUNICIPIOS", "|".join(MUNICIPIOS))}).encode())
     leido = json.loads(osm)
     # Overpass responde 200 aunque la consulta se corte a medias: lo avisa en "remark".
-    if leido.get("remark") or len(leido["elements"]) < 100_000:
+    if leido.get("remark") or len(leido["elements"]) < minimo:
         raise SystemExit(f"Respuesta de OSM incompleta: {leido.get('remark')}")
-    (DATOS / "osm.json").write_bytes(osm)
+    (DATOS / archivo).write_bytes(osm)
+    return leido
+
+
+def main():
+    DATOS.mkdir(exist_ok=True)
+    leido = bajar_osm(CONSULTA, "osm.json", 100_000)
+    bajar_osm(LUGARES, "lugares.json", 20_000)
     fechas = {"osm": leido["osm3s"]["timestamp_osm_base"]}
 
     for conjunto, destino in (("carrers-30-bcn", "calles30"), ("carril-bici", "carril_bici"),

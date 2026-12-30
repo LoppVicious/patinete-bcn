@@ -25,6 +25,9 @@ py generador/descargar.py
 py generador/generar.py
 ```
 ```powershell
+py generador/lugares.py
+```
+```powershell
 py generador/empaquetar.py
 ```
 
