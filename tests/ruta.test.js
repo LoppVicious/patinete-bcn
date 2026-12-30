@@ -110,3 +110,23 @@ test("rodea una cuesta si compensa, frena al subirla y no cuenta la batería com
   assert.ok(sola(1000).segundos > 1.5 * sola(0).segundos);
   cerca(sola(100).segundos, sola(0).segundos);
 });
+
+test("los semáforos cuestan lo que se les diga, sin abrir tramos excluidos, y cada tramo dice cuántos tiene", () => {
+  const r = red(N, [["A", "B", 25, 25, 0, { sem: 40 }], ["A", "C", 25, 25], ["C", "D", 25, 25], ["D", "B", 25, 25, 0, { sem: 5 }]]);
+  r.osm = [1, 2, 3, 4];
+  const ir = () => r.calcular(punto(0, 0), punto(1000, 0));
+  const diez = ir();
+  cerca(diez.segundos, 184);
+  cerca(diez.tramos.reduce((n, t) => n + t.semaforos, 0), 4, 1e-3);
+  r.cambiarSemaforo(20);
+  cerca(ir().segundos, 224);
+  cerca(ir().tramos.reduce((n, t) => n + t.s, 0), 224);
+  assert.equal(r.segundos(punto(0, 0), [punto(1000, 0)])[0], ir().segundos);
+  r.cambiarSemaforo(40); // 160 s en AB: mejor el rodeo, con medio semáforo
+  assert.deepEqual(calles(ir()), ["AC", "CD", "DB"]);
+  r.excluir([{ clave: "1|1|2", cortada: true }]);
+  r.cambiarSemaforo(10);
+  assert.deepEqual(calles(ir()), ["AC", "CD", "DB"]);
+  r.excluir([]);
+  assert.deepEqual(ir(), diez);
+});

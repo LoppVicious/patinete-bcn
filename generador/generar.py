@@ -13,6 +13,8 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 DATOS, SALIDA = RAIZ / "datos", RAIZ / "web" / "datos"
 # Por debajo de esta longitud (m), el desajuste entre los dos mapas impide comparar sentidos.
 MINIMO_SENTIDO = 20
+# Un carril bici más corto (m) suele ser el cruce de otra calle: no se deduce su nombre por cercanía.
+MINIMO_NOMBRE = 30
 SEGUNDOS_SEMAFORO = 10
 SENTIDO = {"Dir 1": (True, False), "Dir -1": (False, True), "Dir 0": (True, True)}
 
@@ -71,6 +73,42 @@ def un_solo_sentido(carriles, linea):
     # Dos carriles unidireccionales, uno hacia cada lado, equivalen a uno de doble sentido.
     unico = [m for m in muestras if len({igual for _, igual in m}) == 1 and not any("bidireccional" in d.lower() for d, _ in m)]
     return geo.longitud(linea) >= MINIMO_SENTIDO and len(unico) >= .7 * len(muestras)
+
+
+def calle_al_lado(rotulos, linea):
+    """Nombre de la calle por la que discurre un carril bici; "" si hay duda.
+
+    rotulos: índice de calles por nombre; las rondas y autovías llevan "" y dejan sin nombre lo que va pegado a ellas.
+    """
+    if geo.longitud(linea) < MINIMO_NOMBRE:
+        return ""
+    linea = [linea[i] for i in geo.simplificar(linea, 1)]  # que los tramos con muchos puntos no pesen más
+    for radio in (8, 15, 25):  # manda la más cercana
+        muestras = rotulos.acompañan(linea, radio, paso=10, al_lado=True)
+        (nombre, n), (_, otra) = (Counter(x for m in muestras for x in {d for d, _ in m}).most_common(2) + [("", 0)] * 2)[:2]
+        if n >= .7 * len(muestras):
+            return nombre if otra <= .3 * len(muestras) else ""
+    return ""
+
+
+def nombres_de_carriles(vias, lineas, ciclistas):
+    """{vía: nombre} deducido para los carriles bici que OSM deja sin nombre. Solo sirve para rotular."""
+    rotulos = geo.Indice(("" if w["tags"]["highway"] in VETADAS else w["tags"]["name"].split(" (")[0], [lineas[w["id"]]])
+                         for w in vias if w["tags"]["highway"] in CALZADAS | VETADAS | {"pedestrian"}
+                         and "name" in w["tags"] and w["tags"].get("tunnel", "no") == "no")
+    sin_nombre = [w for w in ciclistas if "name" not in w["tags"]]
+    nombres = {w["id"]: calle_al_lado(rotulos, lineas[w["id"]]) for w in sin_nombre}
+    # Un trocito entre dos carriles de la misma calle (un cruce, casi siempre) es de esa calle.
+    en_nodo = defaultdict(set)
+    for w in ciclistas:
+        for n in w["nodes"]:
+            en_nodo[n].add(w["tags"].get("name") or nombres[w["id"]])
+    for w in sin_nombre:
+        if geo.longitud(lineas[w["id"]]) < MINIMO_NOMBRE:
+            comunes = (en_nodo[w["nodes"][0]] & en_nodo[w["nodes"][-1]]) - {""}
+            if len(comunes) == 1:
+                nombres[w["id"]] = comunes.pop()
+    return nombres
 
 
 def dentro_de(anillos):
@@ -290,6 +328,11 @@ def main():
         for a in avisos:
             informe[a].append([w["id"], t.get("name", ""), via, round(metros)])
 
+    nombres = nombres_de_carriles(vias, lineas, [w for w, tramo, _, _ in red if tramo.permitido
+                                                 and w["tags"]["highway"] in ("cycleway", "footway", "path")])
+    for ficha, _, _ in features:
+        ficha["n"] = ficha["n"] or nombres.get(ficha["id"], "")
+
     # Un nodo del grafo es un extremo o un punto compartido por dos tramos.
     usos = Counter()
     for _, _, _, trozos in red:
@@ -303,7 +346,7 @@ def main():
         t = w["tags"]
         calle = calle_de(w)
         fila = len(tabla)
-        tabla.append([w["id"], t.get("name", ""), tramo.tipo if tramo.permitido else "pie"])
+        tabla.append([w["id"], t.get("name") or nombres.get(w["id"], ""), tramo.tipo if tramo.permitido else "pie"])
         for x in trozos:
             ini = 0
             for k in range(1, len(x)):

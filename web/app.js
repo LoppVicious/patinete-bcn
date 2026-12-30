@@ -1,5 +1,6 @@
 import { buscar, direccionDe } from "./buscador.js";
 import { estiloMapa } from "./estilo-mapa.js";
+import { diasRestantes, repartoVigente, ritmoSemaforos, sumarSemaforos } from "./memoria.js";
 import { crearNavegacion } from "./navegar.js";
 import { MAX_PARADAS } from "./orden.js";
 
@@ -26,6 +27,7 @@ const mapa = new maplibregl.Map({
 mapa.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Ajuntament de Barcelona · AMB · Overture Maps · CartoCiudad y alturas (IGN) · Photon" }), "bottom-left");
 const brujula = new maplibregl.NavigationControl({ showZoom: false });
 mapa.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true, fitBoundsOptions: { maxZoom: 16 } }), "bottom-right");
+mapa.addControl({ onAdd: () => $("evitados"), onRemove() {} }, "bottom-right"); // se apila con los demás botones del mapa
 mapa.addControl(brujula, "bottom-right");
 const girar = () => brujula._container.classList.toggle("norte", Math.abs(mapa.getBearing()) < 1);
 brujula._container.classList.add("brujula");
@@ -307,6 +309,7 @@ async function pintar({ etapas, ahorro }) {
   }
   if (tramos.some((t) => t.tipo === "peatonal")) notas.push("Pasa por calles peatonales: 10 km/h como máximo y prioridad al peatón.");
   $("aviso").textContent = avisos.join(" ");
+  if (semaforos.n >= 20) notas.push(`Semáforos: ${Math.round(ritmoSemaforos(semaforos))} s de media según tus trayectos.`);
   $("notas").textContent = notas.join(" ");
 
   $("pasos").replaceChildren(...etapasListas.flatMap((e, n) => {
@@ -315,6 +318,7 @@ async function pintar({ etapas, ahorro }) {
     return [titulo, ...pasos(e.tramos)];
   }));
   decir("");
+  avisarCaducados();
   $("hoja").classList.remove("pendiente");
   $("recorrido").hidden = $("iniciar").hidden = false;
   plegarCreditos();
@@ -480,6 +484,12 @@ function salirDeAqui() {
   }, escribir, { enableHighAccuracy: true, maximumAge: 15000, timeout: 8000 });
 }
 
+// Lo que se espera en los semáforos, medido al navegar: solo se guardan dos números, segundos y semáforos.
+let semaforos = { s: 0, n: 0 };
+try { semaforos = sumarSemaforos(semaforos, ...["s", "n"].map((k) => JSON.parse(localStorage.getItem("semaforos"))[k])); } catch { /* nada medido */ }
+const enviarSemaforos = () => trabajador.postMessage({ semaforo: ritmoSemaforos(semaforos) });
+enviarSemaforos();
+
 const navegacion = crearNavegacion({
   mapa, dibujar, pedirEtapa, avisar, metros, duracion, simulador,
   alEntregar(l) {
@@ -488,6 +498,12 @@ const navegacion = crearNavegacion({
     if (l && !$("volver").checked) { salida = l; $("origen").value = l.nombre; }
     guardar();
     listar(new Map(etapasListas.map((e, k) => [e.lugar, { numero: k + 1 }])));
+  },
+  // Vale para lo que se calcule a partir de ahora; la ruta en curso no se toca.
+  alMedir(segundosParado, cuantos) {
+    semaforos = sumarSemaforos(semaforos, segundosParado, cuantos);
+    try { localStorage.setItem("semaforos", JSON.stringify(semaforos)); } catch { /* sin almacenamiento */ }
+    enviarSemaforos();
   },
   alTerminar(punto, completo) {
     // Si queda reparto, se sigue desde donde estás, salvo que haya que volver a la salida.
@@ -503,44 +519,63 @@ $("iniciar").onclick = () => {
   desplegar(false);
   globo?.remove();
   cerrarTramo();
+  cerrarEvitados();
   navegacion.empezar(etapasListas);
 };
 $("desviar").hidden = !simulador;
 $("desviar").onclick = () => simulador.desviar();
 
-// La lista sobrevive a una recarga de la pestaña, pero no se queda en el móvil al cerrarla.
+// La lista sobrevive a una recarga y a que el móvil cierre la app. Son direcciones de clientes: se borra al quedarse
+// sin paradas y a las 12 horas del último cambio.
+let guardado = ""; // sin la hora: volver a abrir la app o recalcular no alarga el plazo
 function guardar() {
-  try { sessionStorage.setItem("reparto", JSON.stringify({ salida, paradas, volver: $("volver").checked, manual })); } catch { /* sin almacenamiento */ }
+  const reparto = { salida, paradas, volver: $("volver").checked, manual }, texto = paradas.length ? JSON.stringify(reparto) : "";
+  if (texto === guardado) return;
+  guardado = texto;
+  try {
+    if (texto) localStorage.setItem("reparto", JSON.stringify({ ...reparto, hora: Date.now() }));
+    else localStorage.removeItem("reparto");
+  } catch { /* sin almacenamiento */ }
 }
 function recuperar() {
   try {
-    const r = JSON.parse(sessionStorage.getItem("reparto"));
-    if (!r?.paradas.length) return;
+    // Hasta diciembre de 2026 se guardaba en sessionStorage, sin hora.
+    const viejo = sessionStorage.getItem("reparto");
+    sessionStorage.removeItem("reparto");
+    if (viejo && !localStorage.getItem("reparto")) localStorage.setItem("reparto", JSON.stringify({ ...JSON.parse(viejo), hora: Date.now() }));
+  } catch { /* nada que pasar */ }
+  try {
+    const r = repartoVigente(localStorage.getItem("reparto"));
+    if (!r) return localStorage.removeItem("reparto");
     paradas = r.paradas;
     manual = Boolean(r.manual);
     $("volver").checked = r.volver;
+    guardado = JSON.stringify({ salida: r.salida, paradas, volver: $("volver").checked, manual });
     salirDe(r.salida);
     bautizarPendientes();
   } catch { /* nada que recuperar */ }
 }
 
 // --- Tramos marcados ---
-// Se guardan en este dispositivo: solo la calle y el motivo, nunca direcciones de clientes.
+// Se guardan en este dispositivo: solo la calle y el motivo, nunca direcciones de clientes. Los cortes caducan solos.
 let marcados = [], elegido = null;
 try { const l = JSON.parse(localStorage.getItem("tramos-marcados")); if (Array.isArray(l)) marcados = l; } catch { /* sin almacenamiento */ }
 const pintarMarcados = () => cargado.then(() => mapa.getSource("marcados").setData({ type: "FeatureCollection",
   features: [...marcados, ...(elegido ? [{ ...elegido, elegido: true }] : [])].map((m) => ({
     type: "Feature", properties: { clave: m.clave, elegido: Boolean(m.elegido) }, geometry: { type: "LineString", coordinates: m.linea } })) }));
 
+const caducidad = (m) => { const d = diasRestantes(m); return d === Infinity ? "no caduca" : d === 1 ? "queda 1 día" : `quedan ${d} días`; };
 function elegirTramo(t) {
   if (!t) return avisar("Aquí no hay ningún tramo por el que circular.");
   const marca = marcados.find((m) => m.clave === t.clave);
   elegido = t;
+  cerrarEvitados();
   $("tramo-nombre").textContent = t.nombre || TIPOS[t.tipo];
-  $("tramo-datos").textContent = marca ? `${marca.cortada ? "Marcado como cortado" : "Marcado: no se puede circular"} el ${new Date(marca.fecha).toLocaleDateString("es")}`
-    : `${metros(t.metros)}, entre dos cruces. La ruta lo evitará.`;
+  $("tramo-datos").textContent = marca ? `${marca.cortada ? "Marcado como cortado" : "Marcado: no se puede circular"} el ${new Date(marca.fecha).toLocaleDateString("es")}; ${caducidad(marca)}.`
+    : `${metros(t.metros)}, entre dos cruces. La ruta lo evitará; si está cortado, durante 14 días.`;
   $("tramo-marcar").hidden = Boolean(marca);
   $("quitar-marca").hidden = !marca;
+  $("renovar-marca").hidden = !marca?.cortada;
   $("tramo").hidden = false;
   pintarMarcados();
 }
@@ -549,9 +584,13 @@ function cerrarTramo() {
   $("tramo").hidden = true;
   pintarMarcados();
 }
-function cambiarMarcados(lista) {
+function guardarMarcados(lista) {
   marcados = lista;
   try { localStorage.setItem("tramos-marcados", JSON.stringify(marcados)); } catch { avisar("No se ha podido guardar: la marca se perderá al cerrar."); }
+  listarEvitados();
+}
+function cambiarMarcados(lista) {
+  guardarMarcados(lista);
   trabajador.postMessage({ marcas: marcados });
   cerrarTramo();
   if (navegacion.activa) navegacion.rehacer(); else if (paradas.length) calcular();
@@ -563,12 +602,64 @@ const marcarTramo = (cortada) => {
 $("marcar-cortado").onclick = () => marcarTramo(true);
 $("marcar-mal").onclick = () => marcarTramo(false);
 $("quitar-marca").onclick = () => cambiarMarcados(marcados.filter((m) => m.clave !== elegido.clave));
+$("renovar-marca").onclick = () => {
+  guardarMarcados(marcados.map((m) => m.clave === elegido.clave ? { ...m, fecha: Date.now() } : m));
+  cerrarTramo();
+  avisar("Se evitará 14 días más.");
+};
 $("cancelar-tramo").onclick = cerrarTramo;
 $("cortado").onclick = () => {
   const p = navegacion.delante();
   if (p) trabajador.postMessage({ tramoEn: p }); else avisar("Aún no hay señal GPS.");
 };
-if (marcados.length) { trabajador.postMessage({ marcas: marcados }); pintarMarcados(); }
+
+// Botón del mapa con el número de tramos marcados y su lista.
+function listarEvitados() {
+  $("evitados").hidden = !marcados.length;
+  $("evitados").lastElementChild.textContent = marcados.length;
+  $("evitados").setAttribute("aria-label", `Tramos que evitas: ${marcados.length}`);
+  if (!marcados.length) cerrarEvitados();
+  $("lista-evitados").querySelector("ul").replaceChildren(...marcados.map((m) => {
+    const nombre = m.nombre || TIPOS[m.tipo], fecha = new Date(m.fecha).toLocaleDateString("es", { day: "numeric", month: "short" });
+    const ver = crear("button", { type: "button", className: "ver", textContent: nombre });
+    ver.append(crear("small", { textContent: `${m.cortada ? "Cortado" : "No se puede circular"} · ${fecha} · ${caducidad(m)}` }));
+    ver.onclick = () => {
+      elegirTramo(m);
+      mapa.easeTo({ center: m.linea[m.linea.length >> 1], zoom: 16, offset: [0, -innerHeight * .1] }); // por encima de la ficha
+    };
+    const quitar = crear("button", { type: "button", className: "quitar", textContent: "×" });
+    quitar.setAttribute("aria-label", `Dejar de evitar ${nombre}`);
+    quitar.onclick = () => { cambiarMarcados(marcados.filter((x) => x !== m)); if (marcados.length) $("cerrar-evitados").focus(); };
+    const li = crear("li");
+    li.append(ver, quitar);
+    return li;
+  }));
+}
+function cerrarEvitados() { $("lista-evitados").hidden = true; }
+$("evitados").onclick = () => {
+  cerrar();
+  globo?.remove();
+  cerrarTramo();
+  desplegar(false);
+  listarEvitados(); // los días que quedan, al día
+  $("lista-evitados").hidden = false;
+  $("cerrar-evitados").focus();
+};
+$("cerrar-evitados").onclick = () => { cerrarEvitados(); $("evitados").focus(); };
+
+// Quita los cortes caducados. El aviso espera a que la ruta esté calculada, para que su mensaje no lo tape.
+let caducados = 0;
+function caducarMarcados() {
+  const quedan = marcados.filter((m) => diasRestantes(m) > 0), n = marcados.length - quedan.length;
+  caducados += n;
+  if (n) cambiarMarcados(quedan);
+  return n;
+}
+function avisarCaducados() {
+  if (!caducados || (salida && paradas.length && !etapasListas)) return;
+  avisar(caducados === 1 ? "Un tramo cortado ha caducado: ya no se evita." : `${caducados} tramos cortados han caducado: ya no se evitan.`);
+  caducados = 0;
+}
 
 $("vaciar").onclick = () => { paradas = []; salirDe(null); };
 
@@ -584,6 +675,7 @@ $("asa").onclick = () => { if (!arrastrado) desplegar($("detalle").hidden); arra
 mapa.on("click", (e) => {
   if (pulsado) { pulsado = false; return; }
   globo?.remove();
+  cerrarEvitados();
   cerrar();
   document.activeElement?.blur();
   const { x, y } = e.point;
@@ -623,7 +715,19 @@ function elegirPunto(punto) {
   caja.append(b);
 }
 listar();
+if (!caducarMarcados() && marcados.length) { trabajador.postMessage({ marcas: marcados }); listarEvitados(); pintarMarcados(); }
 recuperar();
+avisarCaducados();
+// En el móvil la app puede quedarse días abierta de fondo: volver a ella cuenta como abrirla.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || navegacion.activa) return;
+  try {
+    const texto = localStorage.getItem("reparto");
+    if (texto && !repartoVigente(texto)) { paradas = []; salirDe(null); }
+  } catch { /* sin almacenamiento */ }
+  caducarMarcados();
+  avisarCaducados();
+});
 
 // Instalable y utilizable sin conexión. En local no se activa, para no servir código antiguo mientras se desarrolla.
 if (location.protocol === "https:" || new URLSearchParams(location.search).has("sw")) {
@@ -633,7 +737,7 @@ if (location.protocol === "https:" || new URLSearchParams(location.search).has("
     if (salida || paradas.length || navegacion.activa || document.activeElement?.matches("input")) $("actualizar").hidden = false;
     else location.reload();
   };
-  $("actualizar").onclick = () => location.reload(); // el reparto sigue en sessionStorage tras la recarga
+  $("actualizar").onclick = () => location.reload(); // el reparto sigue en localStorage tras la recarga
   if (!habia) repasarCache().then((cambiado) => { if (cambiado) renovar(); }, () => { /* sin conexión */ });
   sw?.addEventListener("controllerchange", () => { if (habia) renovar(); });
   sw?.register("sw.js", { updateViaCache: "none" }).then((reg) => {

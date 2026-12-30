@@ -5,6 +5,7 @@ export const rumbo = (a, b) => (Math.atan2((b[0] - a[0]) * KX, (b[1] - a[1]) * K
 const entre = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
 
 export const IMPRECISO = 60; // m: con peor precisión no se decide nada
+const SEGUIDAS = 40; // m: a 25 km/h, menos de 6 s entre una maniobra y la siguiente
 const LLEGADA = 25, ATRAS = 20, CERCA = 60, VENTANA = 150;
 
 export class Seguimiento {
@@ -122,11 +123,15 @@ export class Seguimiento {
   estado(extra = {}) {
     let segundos = 0;
     for (const t of this.tramos) if (t.fin > this.s) segundos += t.s * (t.fin - Math.max(this.s, t.ini)) / ((t.fin - t.ini) || 1);
-    const maniobra = this.maniobras.find((m) => m.s > this.s + 2) ?? this.maniobras.at(-1);
+    const k = this.maniobras.findIndex((m) => m.s > this.s + 2);
+    const maniobra = this.maniobras.at(k), otra = k < 0 ? null : this.maniobras[k + 1];
+    const llegado = this.iniciado && this.total - this.s <= LLEGADA;
+    // `luego`: la maniobra que viene pegada a la próxima y no daría tiempo a leer, o null.
+    const luego = otra && otra.s - maniobra.s <= SEGUIDAS && !llegado && !extra.separado ? otra : null;
     return {
       s: this.s, punto: this.punto(this.s), rumbo: this.rumbo(this.s), tramo: this.tramo(this.s),
       metros: this.total - this.s, segundos: segundos * this.escala, maniobra, falta: Math.max(0, maniobra.s - this.s),
-      llegado: this.iniciado && this.total - this.s <= LLEGADA, separado: false, desviado: false, impreciso: false, ...extra,
+      luego, llegado, separado: false, desviado: false, impreciso: false, ...extra,
     };
   }
 
@@ -141,11 +146,103 @@ export class Seguimiento {
   }
 }
 
+const HUECO = 12, PARADA_MIN = 4, PARADA_MAX = 120, ALEJARSE = 8; // s
+const PASO = 10, EXTREMOS = 40, JUNTO_A_PIE = 20; // m
+
+// Tiempo que se pierde parado en una etapa y semáforos por los que se ha pasado mientras se medía.
+// Se mide a pasos de unos 10 m de avance: lo que se tarda de más en cada uno es lo parado.
+export class Medidor {
+  constructor(seguimiento) {
+    this.g = seguimiento;
+    this.segundos = this.semaforos = 0;
+    this.paso = this.previa = this.parada = null;
+  }
+
+  // Lejos de los extremos (portales) y de los trozos a pie, donde pararse no es cosa de un semáforo.
+  #mide(s) {
+    return s >= EXTREMOS && s <= this.g.total - EXTREMOS
+      && !this.g.tramos.some((t) => t.pie && t.fin - t.ini >= 5 && s > t.ini - JUNTO_A_PIE && s < t.fin + JUNTO_A_PIE);
+  }
+  #semaforos(a, b) {
+    let n = 0;
+    for (const t of this.g.tramos) if (!t.pie && t.fin > a && t.ini < b)
+      n += (t.semaforos || 0) * (Math.min(b, t.fin) - Math.max(a, t.ini)) / ((t.fin - t.ini) || 1);
+    return n;
+  }
+  #cerrarParada() {
+    if (this.parada && this.parada.hasta - this.parada.desde <= PARADA_MAX * 1000) {
+      this.segundos += this.parada.segundos;
+      this.semaforos += this.parada.semaforos;
+    }
+    this.parada = null;
+  }
+  // Los pasos parados seguidos son una sola parada, aunque el GPS baile: así se sabe si es demasiado larga.
+  #cerrarPaso(s, t) {
+    const p = this.paso;
+    this.paso = null;
+    if (!p) return;
+    const semaforos = this.#semaforos(p.s, s), perdido = p.segundos - (s - p.s) / ((this.g.tramo(p.s).v || 15) / 3.6);
+    if (perdido < PARADA_MIN) {
+      this.#cerrarParada();
+      this.semaforos += semaforos;
+      return;
+    }
+    this.parada ??= { desde: p.t, segundos: 0, semaforos: 0 };
+    this.parada.hasta = t;
+    this.parada.segundos += perdido;
+    this.parada.semaforos += semaforos;
+  }
+
+  // Con cada estado del seguimiento y su hora en milisegundos.
+  mover(e, t) {
+    // Al salirse de la ruta, el avance se congela unos segundos antes de darse por separado: no era estar parado.
+    if (e.separado && this.paso && this.previa && !this.previa.cortada) this.paso.segundos = Math.max(0, this.paso.segundos - ALEJARSE);
+    if (e.separado || e.impreciso) return this.cortar();
+    const { s } = e, antes = this.previa;
+    if (!this.#mide(s)) {
+      if (antes) this.#cerrarPaso(antes.s, antes.t);
+      this.#cerrarParada();
+      this.previa = null;
+      return;
+    }
+    this.previa = { s, t };
+    if (antes && this.paso) {
+      const dt = (t - antes.t) / 1000;
+      // Tras un hueco sin señal, o un salto del GPS, no se sabe qué ha pasado entre medias.
+      if (antes.cortada || dt > HUECO || s - antes.s > 20 + 15 * dt) {
+        if (s - this.paso.s < PASO) return;
+        this.#cerrarPaso(antes.s, antes.t);
+      } else {
+        this.paso.segundos += dt;
+        if (s - this.paso.s < PASO) return;
+        this.#cerrarPaso(s, t);
+      }
+    }
+    this.paso = { s, t, segundos: 0 };
+  }
+  // Se pierde la señal o la app deja de verse: el tiempo que pase hasta la próxima lectura no cuenta.
+  cortar() { if (this.previa) this.previa.cortada = true; }
+  terminar() {
+    if (this.previa) this.#cerrarPaso(this.previa.s, this.previa.t);
+    this.#cerrarParada();
+    this.previa = null;
+    return { segundos: this.segundos, semaforos: this.semaforos };
+  }
+}
+
 export function describir(m) {
   if (m.tipo === "llegar") return "Llegada";
   if (m.tipo === "bajar") return `Baja y empuja ${Math.round(m.metros)} m`;
   const g = Math.abs(m.giro), lado = m.giro > 0 ? "la derecha" : "la izquierda";
   const giro = g > 150 ? "Da media vuelta" : g >= 60 ? `Gira a ${lado}` : g >= 35 ? `Gira un poco a ${lado}` : "Sigue recto";
   return m.tipo === "subir" ? `Sube. ${giro}` : giro;
+}
+// Lo mismo en corto, para detrás de «Luego, ».
+export function describirLuego(m) {
+  if (m.tipo === "llegar") return "llegas";
+  if (m.tipo === "bajar") return `baja y empuja ${Math.round(m.metros)} m`;
+  if (m.tipo === "subir") return "sube";
+  const g = Math.abs(m.giro);
+  return g > 150 ? "media vuelta" : `${g < 60 ? "un poco " : ""}a la ${m.giro > 0 ? "derecha" : "izquierda"}`;
 }
 export const nombreVia = (t) => !t ? "" : t.nombre || (/^bici/.test(t.tipo) ? "Carril bici" : "");

@@ -1,5 +1,6 @@
 // Modo navegación: sigue la posición, da las indicaciones, pide otra ruta al desviarse y mantiene la pantalla encendida.
-import { Seguimiento, describir, distancia, nombreVia, rumbo } from "./seguir.js";
+import { Medidor, Seguimiento, describir, describirLuego, distancia, nombreVia, rumbo } from "./seguir.js";
+import { Avisos, crearVoz } from "./voz.js";
 
 const $ = (id) => document.getElementById(id);
 const FLECHAS = {
@@ -12,10 +13,12 @@ const flecha = (m) => m.tipo === "llegar" ? "llegar" : m.tipo === "bajar" ? "pie
 const RECALCULAR_CADA = 8000, SIN_SENAL = 12000, RECENTRAR = 10000;
 
 // `pedirEtapa(desde, hasta)` devuelve la etapa nueva; `alTerminar(entregadas, posicion, completo)` se llama al salir.
-export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, duracion, alEntregar, alTerminar, simulador }) {
+// `alMedir(segundosParado, semaforos)`, opcional, recibe lo medido en cada trozo de ruta recorrido.
+export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, duracion, alEntregar, alTerminar, alMedir, simulador }) {
   const puck = Object.assign(document.createElement("div"), { className: "yo" });
   const marca = new maplibregl.Marker({ element: puck, rotationAlignment: "map", pitchAlignment: "map" });
-  let etapas, n, g, vigilante, reloj, bloqueo, ultima, pidiendo, ultimoCalculo, centrado, vuelve, cuadro, vista, situado, seguro, caducas, activa = false;
+  let etapas, n, g, vigilante, reloj, bloqueo, ultima, pidiendo, ultimoCalculo, centrado, vuelve, cuadro, vista, situado, seguro, caducas, medidor, avisos, activa = false;
+  const voz = crearVoz($("voz"));
 
   // --- Pantalla encendida ---
   async function encender() {
@@ -37,6 +40,7 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
     vigilante = navigator.geolocation.watchPosition(lectura, fallo, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
   }
   document.addEventListener("visibilitychange", vigilar);
+  document.addEventListener("visibilitychange", () => medidor?.cortar());
 
   // --- Movimiento suave entre lecturas del GPS ---
   function mover(punto, giro) {
@@ -90,6 +94,7 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
     if (e.separado && !e.llegado) { icono = "recto"; lejos = pidiendo ? "Recalculando…" : "Fuera de la ruta"; titulo = "Vuelve a la ruta"; via = ""; }
     $("flecha").firstElementChild.setAttribute("d", FLECHAS[icono]);
     poner("lejos", lejos); poner("titulo", titulo); poner("via", via);
+    poner("luego", e.luego ? `Luego, ${describirLuego(e.luego)}` : "");
     $("limite").hidden = e.tramo.pie || e.separado;
     poner("limite", String(e.tramo.v));
     poner("queda", duracion(e.segundos));
@@ -101,8 +106,16 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
   function pintar() {
     dibujar([...g.resto(), ...etapas.slice(n + 1).flatMap((e) => e.tramos.map(({ pie, linea }) => ({ pie, linea, luego: true })))]);
   }
+  function medir() {
+    const m = medidor?.terminar();
+    medidor = null;
+    if (m?.semaforos > 0) alMedir(m.segundos, m.semaforos);
+  }
+  const anunciar = () => voz.decir(avisos.etapa(etapas[n].lugar ? n + 1 : null, g.tramos[0]), true);
   function empezarEtapa(etapa) {
+    medir();
     g = new Seguimiento(etapa);
+    if (alMedir && !simulador) medidor = new Medidor(g);
     rotular();
     simulador?.seguir(etapa);
     pintar();
@@ -117,6 +130,7 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
       if (!activa || pidiendo !== esta) return;
       etapas[n] = { ...destino, ...nueva };
       empezarEtapa(etapas[n]);
+      voz.decir(avisos.rutaNueva(), true);
       if (ultima) situar(ultima);
     } catch (e) {
       if (activa && pidiendo === esta) avisar(e.message);
@@ -127,12 +141,15 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
 
   function situar({ punto, precision, t, giro }) {
     const e = g.mover(punto, precision, t);
+    medidor?.mover(e, t);
     if (e.impreciso) return avisar("GPS poco preciso. Sigue las señales mientras se recupera.");
     if (e.separado) mover(punto, giro ?? vista?.giro ?? 0);
     else mover(e.punto, e.rumbo);
     // Al llegar te mueves por el portal: ahí no se recalcula.
     if (e.desviado && distancia(punto, g.punto(g.total)) > 40) recalcular(punto);
     mostrar(e);
+    const aviso = avisos.mover(e);
+    if (aviso) voz.decir(aviso.texto, aviso.urgente);
     if (!e.separado) pintar();
   }
   function lectura({ coords: c }) {
@@ -156,6 +173,7 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
     pidiendo = null;
     ultimoCalculo = 0;
     empezarEtapa(etapas[n]);
+    anunciar();
     if (ultima) situar(ultima); else mostrar(g.estado());
     // Las etapas que quedaban se calcularon antes de marcar el tramo y podrían pasar por él.
     if (caducas && !pidiendo) recalcular(ultima?.punto ?? g.punto(0));
@@ -181,6 +199,8 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
   function salir(completo = false) {
     if (!activa) return;
     activa = false;
+    voz.callar();
+    medir();
     navigator.geolocation.clearWatch(vigilante);
     clearInterval(reloj);
     clearTimeout(vuelve);
@@ -205,7 +225,9 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
       activa = true;
       document.body.classList.add("navegando");
       $("centrar").hidden = true;
+      avisos = new Avisos();
       empezarEtapa(etapas[0]);
+      anunciar(); // dentro del toque en Iniciar: si no, el iPhone no deja hablar después
       mostrar(g.estado());
       vigilar();
       reloj = setInterval(() => { if (ultima && Date.now() - ultima.t > SIN_SENAL) avisar("Sin señal GPS. Buscando…"); }, 5000);

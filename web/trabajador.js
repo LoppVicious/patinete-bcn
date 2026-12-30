@@ -7,13 +7,18 @@ const red = fetch("datos/red.json").then((r) => {
 }).then((d) => new Red(d)).catch(() => { throw new Error("No se ha podido cargar la red de calles. Recarga la página."); });
 red.then(() => postMessage({ lista: true }), (e) => postMessage({ fallo: e.message }));
 
-const tiempos = new Map();
+let tiempos = new Map(); // se cambia por otro, en vez de vaciarlo, para no dejar a medias un cálculo en curso
 let ultima = 0;
 onmessage = async ({ data }) => {
   if (data.marcas) {
     const perdidas = (await red).excluir(data.marcas);
-    tiempos.clear();
+    tiempos = new Map();
     if (perdidas.length) postMessage({ perdidas });
+    return;
+  }
+  if (data.semaforo) {
+    (await red).cambiarSemaforo(data.semaforo);
+    tiempos = new Map();
     return;
   }
   if (data.tramoEn) return postMessage({ tramo: (await red).tramoEn(data.tramoEn) });

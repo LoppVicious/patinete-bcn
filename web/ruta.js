@@ -8,6 +8,7 @@ export const AJUSTES = {
   bajarse: 20, giro: 3, mediaVuelta: 10, // s
   subida: 4,              // s que «cuesta» cada metro subido al elegir camino, por la batería; no se suman al tiempo
   motor: 500, masa: 110, rodadura: .015, // W en la rueda y kg en total: lo que frena una cuesta fuerte
+  semaforo: 10,           // s de espera en cada semáforo
   lejos: 300,             // m: más allá, el punto se considera fuera de la red
 };
 const LON0 = 2.15, LAT0 = 41.4, KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KY = 111132;
@@ -87,13 +88,24 @@ export class Red {
     const { motor, masa, rodadura } = this.k, pendiente = m ? Math.min(.25, sube / m) : 0;
     return m / Math.min(v / 3.6, motor / (masa * 9.81 * (rodadura + pendiente)));
   }
+  // Segundos por un sentido, con sus semáforos; Infinity si no se circula. La red trae `sem` a 10 s por semáforo.
+  #segundos(d) {
+    const a = this.aristas[d >> 1], v = this.velocidad(d);
+    return v ? this.#rodando(a.m, v, this.sube[d]) + a.sem * (this.k.semaforo / 10) : Infinity;
+  }
+  // Cambia lo que se espera en cada semáforo, sin tocar los tramos excluidos. La búsqueda sigue siendo exacta:
+  // la distancia que la guía no cuenta semáforos.
+  cambiarSemaforo(segundos) {
+    this.k.semaforo = segundos;
+    for (let d = 0; d < 2 * this.aristas.length; d++) this.seg[d] = this.#segundos(d);
+  }
   #unir(a) {
     const i = this.aristas.push(a) - 1;
     for (const [d, de, a_, v, sube = 0] of [[2 * i, a.u, a.v, a.ida, a.sube], [2 * i + 1, a.v, a.u, a.vuelta, a.baja]]) {
       this.fin[d] = a_;
       this.largo[d] = a.m;
       this.sube[d] = sube;
-      this.seg[d] = v ? this.#rodando(a.m, v, sube) + a.sem : Infinity;
+      this.seg[d] = this.#segundos(d);
       if (v) { this.rueda[de].push(d); this.entra.add(a_); }
       if (a.pie) this.anda[de].push(d);
     }
@@ -352,7 +364,7 @@ export class Red {
       const a = this.aristas[i];
       Object.assign(a, { ida, vuelta, cortada });
       for (const [d, n, v] of [[2 * i, a.u, ida], [2 * i + 1, a.v, vuelta]]) {
-        this.seg[d] = v ? this.#rodando(a.m, v, this.sube[d]) + a.sem : Infinity;
+        this.seg[d] = this.#segundos(d);
         this.rueda[n] = this.rueda[n].filter((x) => x !== d);
         if (v) this.rueda[n].push(d);
       }
@@ -423,15 +435,15 @@ export class Red {
       const a = this.aristas[d >> 1];
       if (a.m < .5) continue; // restos de proyectar el punto sobre la calle
       const [osm, nombre, tipo] = this.vias[a.via] ?? [0, "", "pie"], v = pie ? 0 : this.velocidad(d);
-      const s = pie ? a.m / vp : this.#rodando(a.m, v, d & 1 ? a.baja : a.sube) + a.sem, linea = this.puntos(d).map(aLonLat);
+      const s = pie ? a.m / vp : this.seg[d], semaforos = pie ? 0 : a.sem / 10, linea = this.puntos(d).map(aLonLat);
       const t = tramos.at(-1);
       const calle = pie ? "" : nombre;
       if (t && t.pie === pie && t.nombre === calle && t.tipo === (pie ? "pie" : tipo) && t.v === v) {
-        t.cruces.push(t.linea.length - 1); t.m += a.m; t.s += s; t.linea.push(...linea.slice(1)); t.osm.push(osm);
-      } else tramos.push({ pie, nombre: calle, tipo: pie ? "pie" : tipo, v, m: a.m, s, linea, cruces: [], osm: [osm] });
+        t.cruces.push(t.linea.length - 1); t.m += a.m; t.s += s; t.semaforos += semaforos; t.linea.push(...linea.slice(1)); t.osm.push(osm);
+      } else tramos.push({ pie, nombre: calle, tipo: pie ? "pie" : tipo, v, m: a.m, s, semaforos, linea, cruces: [], osm: [osm] });
     }
     // Dos puntos en el mismo portal: una etapa sin recorrido, pero que se puede seguir igual.
-    if (!tramos.length) tramos.push({ pie: true, nombre: "", tipo: "pie", v: 0, m: 0, s: 0, linea: [0, 1].map(() => aLonLat(this.xy[D])), cruces: [], osm: [] });
+    if (!tramos.length) tramos.push({ pie: true, nombre: "", tipo: "pie", v: 0, m: 0, s: 0, semaforos: 0, linea: [0, 1].map(() => aLonLat(this.xy[D])), cruces: [], osm: [] });
     const suma = (l, c) => l.reduce((n, t) => n + t[c], 0), aPie = tramos.filter((t) => t.pie);
     return {
       tramos, metros: suma(tramos, "m"), segundos: e.c - this.k.subida * e.alto, subida: e.alto, metrosPie: suma(aPie, "m"),

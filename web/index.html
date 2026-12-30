@@ -43,7 +43,8 @@
 </section>
 <section id="guia" aria-label="Indicaciones">
   <svg id="flecha" viewBox="0 0 24 24" aria-hidden="true"><path d=""/></svg>
-  <div><span id="lejos"></span><strong id="titulo" aria-live="polite"></strong><span id="via"></span></div>
+  <div><span id="lejos"></span><strong id="titulo" aria-live="polite"></strong><span id="via"></span><span id="luego"></span></div>
+  <button type="button" id="voz" aria-label="Indicaciones por voz" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="ondas" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/><path class="mudo" d="m16 9 5 6M21 9l-5 6"/></svg></button>
 </section>
 <div id="limite" aria-label="Velocidad máxima" role="img"></div>
 <button type="button" id="centrar" hidden>Centrar</button>
@@ -55,8 +56,15 @@
     <button type="button" id="marcar-cortado">Está cortado</button>
     <button type="button" id="marcar-mal">No se puede circular</button>
   </div>
+  <button type="button" id="renovar-marca">Sigue cortado</button>
   <button type="button" id="quitar-marca">Quitar la marca</button>
   <button type="button" id="cancelar-tramo">Cancelar</button>
+</section>
+<button type="button" id="evitados" class="maplibregl-ctrl" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M7.5 12h9"/></svg><b></b></button>
+<section id="lista-evitados" role="dialog" aria-labelledby="titulo-evitados" hidden>
+  <h2 id="titulo-evitados">Tramos que evitas</h2>
+  <ul></ul>
+  <button type="button" id="cerrar-evitados">Cerrar</button>
 </section>
 <section id="barra" aria-label="Navegación">
   <button type="button" id="salir" aria-label="Salir de la navegación">×</button>

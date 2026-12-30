@@ -77,6 +77,9 @@ body:not(.navegando) :is(#guia, #barra, #limite, #centrar, #desviar, #cortado) {
 #guia { position: fixed; z-index: 2; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; max-width: 420px; display: flex; align-items: center; gap: 16px; min-height: 104px; padding: 14px 18px; border-radius: 26px; background: #134a9e; color: #fff; box-shadow: var(--sombra); }
 #guia svg { flex: none; width: 52px; height: 52px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 #guia span, #guia strong { display: block; } #lejos { font-size: 18px; } #titulo { font-size: 24px; line-height: 1.2; font-weight: 600; } #via { font-size: 17px; } #via:empty { display: none; }
+#guia > div { flex: 1; min-width: 0; } #luego { margin-top: 4px; font-size: 16px; font-weight: 600; } #luego:empty { display: none; }
+#voz { flex: none; align-self: flex-start; width: 48px; height: 48px; margin: -4px -8px 0 0; display: grid; place-items: center; border-radius: 50%; }
+#guia #voz svg { width: 28px; height: 28px; stroke-width: 2; } #voz[aria-pressed="true"] .mudo, #voz[aria-pressed="false"] .ondas { display: none; }
 .navegando #arriba { top: calc(124px + env(safe-area-inset-top)); }
 #barra { position: fixed; z-index: 2; bottom: 0; left: 0; right: 0; max-width: 444px; display: flex; align-items: center; gap: 14px; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); background: #fff; border-radius: 26px 26px 0 0; box-shadow: 0 -2px 16px #0002; }
 #barra p { flex: 1; min-width: 0; margin: 0; } #queda { font-size: 24px; font-weight: 600; line-height: 1.2; margin-right: 4px; } #quedan { color: var(--gris); white-space: nowrap; }
@@ -95,6 +98,19 @@ body:not(.navegando) :is(#guia, #barra, #limite, #centrar, #desviar, #cortado) {
 #tramo p { margin: 0 0 14px; } #tramo strong { display: block; font-size: 22px; font-weight: 600; } #tramo span { color: var(--gris); }
 #tramo button { display: block; width: 100%; min-height: 54px; margin-top: 8px; border-radius: 27px; background: var(--linea); font-size: 17px; font-weight: 600; text-align: center; }
 #tramo #marcar-cortado { background: #b3261e; color: #fff; } #tramo #cancelar-tramo { background: none; color: var(--gris); }
+
+/* Tramos marcados: botón en el mapa y lista */
+.maplibregl-ctrl-bottom-right #evitados { position: relative; display: grid; place-items: center; width: 52px; height: 52px; margin: 0 14px 14px 0; border-radius: 50%; background: #fff; box-shadow: var(--sombra); }
+#evitados svg { width: 26px; height: 26px; fill: none; stroke: #b3261e; stroke-width: 2.4; stroke-linecap: round; }
+#evitados b { position: absolute; top: -4px; right: -4px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: #b3261e; color: #fff; font: 600 13px/22px system-ui, sans-serif; text-align: center; }
+#lista-evitados { position: fixed; z-index: 4; bottom: 0; left: 0; right: 0; display: flex; flex-direction: column; max-width: 444px; min-height: var(--hoja, 0px); max-height: 62dvh; padding: 20px 8px calc(16px + env(safe-area-inset-bottom)) 20px; background: #fff; border-radius: 26px 26px 0 0; box-shadow: 0 -2px 20px #0003; animation: subir .2s ease-out; }
+body:has(#lista-evitados:not([hidden])) #evitados { visibility: hidden; }
+#lista-evitados h2 { margin: 0 0 8px; font-size: 22px; line-height: 1.4; font-weight: 600; }
+#lista-evitados ul { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+#lista-evitados li { display: flex; align-items: center; border-top: 1px solid var(--linea); }
+#lista-evitados .ver { flex: 1; min-width: 0; min-height: 60px; padding: 8px 0; outline-offset: -3px; } #lista-evitados small { display: block; color: var(--gris); font-size: 14px; }
+#lista-evitados .quitar { flex: none; width: 48px; height: 48px; font-size: 24px; text-align: center; color: var(--gris); }
+#cerrar-evitados { flex: none; min-height: 54px; margin: 8px 12px 0 0; border-radius: 27px; background: var(--linea); font-size: 17px; font-weight: 600; text-align: center; }
 
 /* Mapa: marcas y botones redondos */
 .maplibregl-marker.numero { height: 34px; min-width: 34px; border: 3px solid #fff; border-radius: 17px; box-shadow: 0 1px 5px #0005; }

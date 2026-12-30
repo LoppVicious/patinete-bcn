@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "generador"))
 import geo
-from generar import contraste, tipo_amb, un_solo_sentido
+from generar import contraste, nombres_de_carriles, tipo_amb, un_solo_sentido
 from reglas import Municipal
 
 
@@ -37,6 +37,29 @@ class Contraste(unittest.TestCase):
     def test_prolongacion_no_va_al_lado(self):
         self.assertEqual(self.indice.acompañan([(105, 0), (115, 0)], 30, 15, al_lado=True), [[]])
         self.assertTrue(self.indice.acompañan([(40, 10), (60, 10)], 30, 15, al_lado=True)[0])
+
+    def test_nombre_de_un_carril_por_su_calle(self):
+        def nombres(*carriles, calles=(("primary", "Gran", [(0, 0), (200, 0)]), ("residential", "Lateral", [(0, 18), (200, 18)]))):
+            vias = [{"id": -i, "tags": {"highway": h, "name": n}} for i, (h, n, _) in enumerate(calles, 1)]
+            lineas = {-i: l for i, (_, _, l) in enumerate(calles, 1)}
+            bicis = []
+            for i, (linea, tags) in enumerate(carriles, 1):
+                bicis.append({"id": i, "tags": {"highway": "cycleway"} | tags, "nodes": linea})
+                lineas[i] = linea
+            hallados = nombres_de_carriles(vias + bicis, lineas, bicis)
+            self.assertNotIn("name", bicis[0]["tags"])
+            return [hallados.get(i) for i in range(1, len(carriles) + 1)]
+        self.assertEqual(nombres(([(0, 4), (100, 4)], {})), ["Gran"])
+        self.assertEqual(nombres(([(0, 9), (100, 9)], {})), [""])  # a medio camino de dos calles
+        self.assertEqual(nombres(([(50, -30), (50, 30)], {})), [""])  # solo la cruza
+        self.assertEqual(nombres(([(0, 0), (20, 0)], {})), [""])  # un trocito suelto
+        ronda = (("trunk", "Ronda", [(0, 0), (200, 0)]), ("residential", "Lateral", [(0, 18), (200, 18)]))
+        self.assertEqual(nombres(([(0, 4), (100, 4)], {}), calles=ronda), [""])
+        self.assertEqual(nombres(([(0, 0), (100, 0)], {}), calles=(("primary", "Gran (lateral mar)", [(0, 3), (200, 3)]),)), ["Gran"])
+        # El trocito que une dos carriles de la misma calle toma su nombre; el que une dos calles, no.
+        cruce = ([(100, 4), (115, 4)], {})
+        self.assertEqual(nombres(cruce, ([(0, 4), (100, 4)], {}), ([(115, 4), (200, 4)], {"name": "Gran"})), ["Gran", "Gran", None])
+        self.assertEqual(nombres(cruce, ([(0, 4), (100, 4)], {}), ([(115, 4), (200, 4)], {"name": "Otra"})), ["", "Gran", None])
 
     def test_utm(self):
         # En el meridiano central y el ecuador, UTM vale exactamente (500000, 0).
