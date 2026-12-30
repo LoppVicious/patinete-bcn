@@ -9,7 +9,7 @@ const VACIAS = new Set("de del la las el els los les l d i y a en un una mi cerc
 
 export class Lugares {
   constructor({ tipos, municipios, lugares }, nombres) {
-    const claves = tipos.map((t) => new Set(trocear(t.join(" ")).map(raiz)));
+    const claves = tipos.map((t) => new Set(trocear(t.join(" ")).filter((p) => !VACIAS.has(p)).map(raiz)));
     const munis = municipios.map((m) => new Set(trocear(nombres(m))));
     this.lista = lugares.map(([nombre, tipo, muni, lon, lat, calle, extra]) => ({
       nombre, tipo: tipos[tipo][0], ine: municipios[muni], calle, punto: [lon / 1e5, lat / 1e5],

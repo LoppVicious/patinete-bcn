@@ -1,4 +1,4 @@
-import { buscar } from "./buscador.js";
+import { buscar, direccionDe } from "./buscador.js";
 import { estiloMapa } from "./estilo-mapa.js";
 import { crearNavegacion } from "./navegar.js";
 import { MAX_PARADAS } from "./orden.js";
@@ -23,7 +23,7 @@ const mapa = new maplibregl.Map({
   container: "mapa", style: await estiloMapa(), center: [2.166, 41.395], zoom: 12.6, minZoom: 10, pitchWithRotate: false, touchPitch: false,
   attributionControl: false,
 });
-mapa.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Ajuntament de Barcelona · AMB · CartoCiudad (IGN) · Photon" }), "bottom-left");
+mapa.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Ajuntament de Barcelona · AMB · Overture Maps · CartoCiudad (IGN) · Photon" }), "bottom-left");
 const brujula = new maplibregl.NavigationControl({ showZoom: false });
 mapa.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true, fitBoundsOptions: { maxZoom: 16 } }), "bottom-right");
 mapa.addControl(brujula, "bottom-right");
@@ -199,6 +199,29 @@ function arrastrar(e, p, li, coger) {
   coger.onpointerup = () => { colocar(); soltar(true); };
   coger.onpointercancel = () => soltar(false);
 }
+
+// Un punto tocado en el mapa se llama como la calle y el número más próximos en cuanto se saben.
+// Sin conexión se queda como "Punto del mapa" y se vuelve a intentar al recuperarla.
+const PUNTO = "Punto del mapa";
+async function bautizar(l, direccion = direccionDe(l.punto)) {
+  const nombre = await direccion;
+  if (!nombre) return;
+  l.nombre = nombre;
+  if (l === salida && activo !== $("origen")) $("origen").value = nombre;
+  if (!paradas.includes(l)) return guardar();
+  const [coger, campo, , quitar] = fila(l).children;
+  if (activo !== campo) campo.value = nombre;
+  coger.setAttribute("aria-label", `Mover ${nombre}: arrastra, o usa las flechas arriba y abajo`);
+  quitar.setAttribute("aria-label", `Quitar ${nombre}`);
+  etapasListas?.forEach((e, n) => {
+    if (e.lugar !== l) return;
+    e.nombre = nombre;
+    $("pasos").querySelectorAll("h3")[n].textContent = `${n + 1}. ${nombre}`;
+  });
+  guardar();
+}
+const bautizarPendientes = () => { for (const l of [salida, ...paradas]) if (l?.nombre === PUNTO) bautizar(l); };
+addEventListener("online", bautizarPendientes);
 
 function salirDe(l) {
   salida = l;
@@ -490,6 +513,7 @@ function recuperar() {
     manual = Boolean(r.manual);
     $("volver").checked = r.volver;
     salirDe(r.salida);
+    bautizarPendientes();
   } catch { /* nada que recuperar */ }
 }
 
@@ -576,11 +600,15 @@ function elegirPunto(punto) {
   if (navegacion.activa) return;
   cerrar();
   globo?.remove();
-  const caja = crear("div");
+  const caja = crear("div"), titulo = crear("p", { textContent: "Buscando la dirección…" });
+  caja.append(titulo);
+  const direccion = direccionDe(punto.toArray());
+  let nombre = null;
+  direccion.then((d) => { nombre = d; titulo.textContent = d ?? PUNTO; });
   globo = new maplibregl.Popup({ closeButton: false, closeOnClick: false, maxWidth: "none" }).setLngLat(punto).setDOMContent(caja).addTo(mapa);
   for (const [cual, texto] of [["origen", "Salir de aquí"], ["parada", "Añadir parada"]]) {
     const b = crear("button", { type: "button", textContent: texto });
-    b.onclick = () => { globo.remove(); elegir($(cual), { nombre: "Punto del mapa", punto: punto.toArray() }); };
+    b.onclick = () => { globo.remove(); const l = { nombre: nombre ?? PUNTO, punto: punto.toArray() }; elegir($(cual), l); if (!nombre) bautizar(l, direccion); };
     caja.append(b);
   }
   const b = crear("button", { type: "button", textContent: "Marcar tramo cortado o mal" });

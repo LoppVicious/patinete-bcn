@@ -2,6 +2,7 @@
 import io
 import json
 import pathlib
+import re
 import ssl
 import urllib.parse
 import urllib.request
@@ -14,6 +15,7 @@ DATOS = pathlib.Path(__file__).resolve().parent.parent / "datos"
 TLS = ssl.create_default_context(cafile=certifi.where())
 AGENTE = {"User-Agent": "ruta-vmp-bcn/0.1"}
 OVERPASS = "https://overpass-api.de/api/interpreter"
+OVERTURE = "https://overturemaps-us-west-2.s3.amazonaws.com"
 CKAN = "https://opendata-ajuntament.barcelona.cat/data/api/3/action/package_show?id="
 # Sant Just y Sant Joan Despí no se pidieron, pero son el único paso hacia Sant Feliu.
 MUNICIPIOS = {"08019": "Barcelona", "08101": "L'Hospitalet de Llobregat", "08077": "Esplugues de Llobregat",
@@ -71,6 +73,36 @@ def bajar_osm(consulta, archivo, minimo):
     return leido
 
 
+def recurso_ultimo(conjunto, fin):
+    """El fichero más reciente de un conjunto: sus nombres empiezan por el año y, si lo hay, el trimestre."""
+    recursos = json.loads(pedir(CKAN + conjunto))["result"]["resources"]
+    return max((r for r in recursos if r["name"][:4].isdigit() and r["name"].lower().endswith(fin)), key=lambda r: r["name"][:7])
+
+
+def bajar_censo():
+    censo = recurso_ultimo("cens-locals-planta-baixa-act-economica", ".csv")
+    (DATOS / "censo.csv").write_bytes(pedir(censo["url"]))
+    return censo["name"][:4]
+
+
+def bajar_overture():
+    """Comercios de Overture Maps. Los que solo vienen de registros mercantiles no se bajan: muchos no son un local."""
+    import duckdb  # solo hace falta aquí: py -m pip install duckdb
+    lista = pedir(OVERTURE + "/?list-type=2&prefix=release/&delimiter=/").decode()
+    version = max(re.findall(r"<Prefix>release/([\d.-]+)/</Prefix>", lista))
+    c = duckdb.connect()
+    c.execute("install httpfs; load httpfs; set s3_region='us-west-2'; set threads=4")
+    filas = c.execute(f"""select names.primary, taxonomy.primary, addresses[1].freeform, (bbox.xmin + bbox.xmax) / 2, (bbox.ymin + bbox.ymax) / 2
+        from read_parquet('s3://overturemaps-us-west-2/release/{version}/theme=places/type=place/*')
+        where bbox.xmin between 2.0 and 2.3 and bbox.ymin between 41.3 and 41.5 and confidence >= .6 and names.primary is not null
+        and coalesce(operating_status, 'open') = 'open'
+        and len(list_filter(sources, lambda s: s.dataset not in ('Overture', 'BrightQuery'))) > 0 order by confidence desc, id""").fetchall()
+    if len(filas) < 40_000:
+        raise SystemExit(f"Respuesta de Overture incompleta: {len(filas)}")
+    (DATOS / "overture.json").write_text(json.dumps(filas, ensure_ascii=False), encoding="utf-8")
+    return version
+
+
 def bajar_amb():
     lugares = ",".join("'" + n.replace("'", "''") + "'" for n in MUNICIPIOS.values())
     comun = {"where": f"amb_tip_general IS NOT NULL AND UPPER(amb_name_muni) IN ({lugares.upper()})", "f": "json"}
@@ -100,14 +132,11 @@ def main():
     leido = bajar_osm(CONSULTA, "osm.json", 100_000)
     bajar_osm(LUGARES, "lugares.json", 20_000)
     print(bajar_amb(), "vías del AMB")
-    fechas = {"osm": leido["osm3s"]["timestamp_osm_base"]}
+    fechas = {"osm": leido["osm3s"]["timestamp_osm_base"], "censo": bajar_censo(), "overture": bajar_overture()}
 
     for conjunto, destino in (("carrers-30-bcn", "calles30"), ("carril-bici", "carril_bici"),
                               ("carrers-plataforma-unica-bcn", "plataforma_unica"), ("carrers-vianants-bcn", "vianants")):
-        recursos = json.loads(pedir(CKAN + conjunto))["result"]["resources"]
-        # Los nombres empiezan por "2026_3T_...", así que el mayor es el más reciente.
-        ultimo = max((r for r in recursos if r["name"][:4].isdigit() and r["name"][5:7] in ("1T", "2T", "3T", "4T")
-                      and r["name"].lower().endswith(".zip")), key=lambda r: r["name"][:7])
+        ultimo = recurso_ultimo(conjunto, ".zip")
         with zipfile.ZipFile(io.BytesIO(pedir(ultimo["url"]))) as z:
             for n in z.namelist():
                 if n.lower().endswith((".shp", ".dbf")):

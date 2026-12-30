@@ -1,11 +1,11 @@
-self.VERSION = "05207ae5e1cb";
+self.VERSION = "4a8c83eb03e5";
 self.ARCHIVOS = {
 "index.html": "68eb98b31da6840304dfaa6a8c02277277a8fa4f3bf48c682e6b3f7e672a7cf0",
-"app.css": "1d3099295d678132d05ab773fd1cd1e18647a953abf613440d8f45137370492a",
-"app.js": "fbd0bd9d0530016996805901fe7bed0b4417e4e4d0ecbc795962a37a35163478",
-"buscador.js": "20bc7e6590ae715e741389c8d269af91240bfd98b924a24385644d1399668cf0",
+"app.css": "58a88fac349c8e72deff4383b2e6a0ccc19f0c99491cb8afd18160385967216d",
+"app.js": "243d1c6c068467dee072ec1c3619e260ccdc2c542510e4c1b28dac92a1232c30",
+"buscador.js": "1d36f212d1233b9c007267c04fd3fc69dae9532019ae5a6619c6cfc1d1e61150",
 "estilo-mapa.js": "ca68824fcbcee4ca389543526800ed1d9505947cf450827513cbd06cff668aac",
-"lugares.js": "7b889ca79ed65132ec6c434424d8bf7ac6630acdd5bdaaf646bac98c9efdcf54",
+"lugares.js": "9e54b98cd9670d0a44e4ba5a2253d26ae2d1454044c648b18de28933d6834fa4",
 "navegar.js": "4bde32446b47929cb308f05fd8bfb2e88b45a514eb2b97aedde630deda9e405a",
 "orden.js": "e1471f85aaf472389dd0c85e75fe3745aaf5f44432abfc00362b7334e9acd50b",
 "ruta.js": "8426837b194eb4b21d392f351176dd7c569cc90a70e1f33d1e4235274e0d7c53",
@@ -14,7 +14,7 @@ self.ARCHIVOS = {
 "lib/maplibre-gl.js": "e9981d3455ab05bc493f11b7ec16148d4445335722dc1f48effb8abccf896db9",
 "lib/maplibre-gl.css": "ab1e70d59ec40465bae7e7030da2f3ccf28133fd502e62bd598eefbadfd7a732",
 "datos/red.json": "d4be5696befbd2a3514808d471613c0928fcf6cb5f20f6bea887224dbb051ccd",
-"datos/lugares.json": "8b1ef116eaea3487f10f1a1671934685803c5da8a823409b7c98e5308ed06164",
+"datos/lugares.json": "744880a7c6b4df7f923a54cb38861d302f047395fef61191f345a2ae3a6e46e5",
 "manifest.webmanifest": "40be21a5ad1ac7e5adc0ce3fd6951b98776e7f99c7fbab8cba8cfe7672e197a6",
 "iconos/180.png": "7e5dc7f2c6ae0ab57eb2436ab09959b72fef6a2ac43c0fe53addc3da262870e0",
 "iconos/192.png": "e8f50eb03fa779d3aacca8d2619f3e0349bf1deb3900c9ed8d98199d2beade57",

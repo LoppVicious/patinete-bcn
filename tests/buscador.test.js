@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { buscar, separar } from "../web/buscador.js";
+import { buscar, direccionDe, separar } from "../web/buscador.js";
 
 test("separa el municipio sin confundirlo con una calle", () => {
   const casos = [
@@ -66,5 +66,32 @@ test("los comercios salen aunque no haya conexión; una calle con número va del
   templo = true;
   assert.match((await nuevo("sagrada familia", señal, aqui))[0].nombre, /^Basílica/);
   templo = false;
+  // Lo que de verdad se llama así va antes que los nombres parecidos de Photon.
+  basilica.properties.name = "Bar Celona";
+  templo = true;
+  const b = await nuevo("barkcelona", señal, aqui);
+  assert.ok(b.filter((x) => x.nombre === "Barkcelona" && /^Mascotas/.test(x.detalle)).length >= 2);
+  assert.match(b[0].nombre + b[1].nombre, /^BarkcelonaBarkcelona$/);
+  assert.ok(b.findIndex((x) => x.nombre === "Bar Celona") >= 2);
+  templo = false;
   assert.match((await nuevo("carrer provença 157", señal, aqui))[0].nombre, /Provença 157/);
+});
+
+test("un punto del mapa toma la calle y el número más próximos", async (t) => {
+  const portal = { muniCode: "08015", tip_via: "CALLE", address: "JAUME SOLA", portalNumber: 4, lng: 2.24435, lat: 41.44995 };
+  const casa = (housenumber, lon) => ({ properties: { housenumber, street: "Carrer de Jaume Solà", city: "Badalona" }, geometry: { coordinates: [lon, 41.45] } });
+  let carto = portal, photon = { features: [casa("6", 2.2445), casa("4", 2.2444)] };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const r = url.includes("photon") ? photon : carto;
+    if (!r) throw new Error("caído");
+    return { ok: true, json: async () => r };
+  });
+  const aqui = [2.2444, 41.45];
+  assert.equal(await direccionDe(aqui), "C/ Jaume Solà 4, Badalona");
+  photon = null;
+  assert.equal(await direccionDe(aqui), "C/ Jaume Sola 4, Badalona");
+  assert.equal(await direccionDe([2.2454, 41.45]), "C/ Jaume Sola 4, Badalona");
+  assert.equal(await direccionDe([2.26, 41.45]), null);
+  carto = null;
+  assert.equal(await direccionDe(aqui), null);
 });

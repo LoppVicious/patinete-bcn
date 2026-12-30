@@ -1,10 +1,15 @@
 """Comercios y servicios con nombre para el buscador. Uso: py generador/lugares.py (después de descargar.py)"""
+import csv
 import json
 import math
-from collections import defaultdict
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from difflib import SequenceMatcher
 
 import geo
 from descargar import MUNICIPIOS
+from fuentes import etiquetas_censo, etiquetas_overture
 from generar import DATOS, SALIDA, dentro_de
 
 # valor de OSM: (cómo se muestra, otras palabras con las que se busca). Los tipos que faltan aquí no se incluyen.
@@ -66,7 +71,7 @@ TIPOS = {
               "photographer": ("Fotógrafo", "fotos"), "brewery": ("Cervecería", "cerveza"), "winery": ("Bodega", "vinos"), "*": ("Taller", "")},
     "office": {"estate_agent": ("Inmobiliaria", "pisos"), "lawyer": ("Abogado", "bufete"), "insurance": ("Seguros", ""), "notary": ("Notaría", "notario"),
                "accountant": ("Gestoría", "asesoría"), "tax_advisor": ("Gestoría", "asesoría"), "diplomatic": ("Consulado", "embajada"),
-               "government": ("Oficina pública", "administración"), "travel_agent": ("Agencia de viajes", ""), "coworking": ("Coworking", ""), "*": ("Oficina", "empresa")},
+               "government": ("Oficina pública", "administración"), "travel_agent": ("Agencia de viajes", ""), "coworking": ("Coworking", ""), "financial": ("Finanzas y seguros", "banco caja"), "*": ("Empresa", "oficina")},
 }
 COCINA = {"pizza": "pizzería pizza italiano", "italian_pizza": "pizzería pizza italiano", "italian": "italiano", "pasta": "italiano pasta", "burger": "hamburguesería hamburguesa burger",
           "japanese": "japonés", "sushi": "sushi japonés", "ramen": "ramen japonés", "chinese": "chino", "kebab": "kebab döner", "turkish": "turco kebab",
@@ -100,10 +105,97 @@ class Calles:
                     x, y = p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n
                     self.celdas[int(x // self.CELDA), int(y // self.CELDA)].append((x, y, nombre))
 
+    def completa(self, nombre, p):
+        """ "ESPASERIA" -> "Carrer de l'Espaseria": el censo no pone si es calle o plaza."""
+        sueltas = lambda s: set(palabras(re.sub("['’]", " ", s)))
+        buscadas = sueltas(nombre)
+        i, j = int(p[0] // self.CELDA), int(p[1] // self.CELDA)
+        l = [(math.dist(p, c[:2]), c[2]) for a in range(i - 2, i + 3) for b in range(j - 2, j + 3) for c in self.celdas.get((a, b), ())]
+        for calle in dict.fromkeys(c for _, c in sorted(l)):
+            if buscadas <= sueltas(calle):
+                return calle
+        return None
+
     def cerca(self, p):
         i, j = int(p[0] // self.CELDA), int(p[1] // self.CELDA)
         l = [(math.dist(p, c[:2]), c[2]) for a in (i - 1, i, i + 1) for b in (j - 1, j, j + 1) for c in self.celdas.get((a, b), ())]
         return min(l)[1] if l and min(l)[0] <= self.CELDA else ""
+
+
+def palabras(texto):
+    llano = "".join(c for c in unicodedata.normalize("NFD", texto.lower()) if not unicodedata.combining(c))
+    return re.findall(r"[a-z0-9]+", re.sub(r"['’`´]", "", llano))
+
+
+# No distinguen un local de otro: con ellas solas no se sabe si dos fichas son el mismo sitio.
+COMUNES = set(palabras(" ".join(f"{n} {o}" for v in TIPOS.values() for x in v.values() if x for n, o in [x]) + """ restaurant farmacia cafeteria
+    supermercat autoservei fruiteria fruites verdures forn perruqueria perruquers estetica clinica centre centro tienda botiga shop store barcelona bcn badalona
+    hospitalet el la els les los las de del dels i y a en the and sl sa slu sn"""))
+
+
+class Unicos:
+    """Descarta las fichas de un sitio que ya ha entrado desde otra fuente."""
+    CELDA = 100
+
+    def __init__(self):
+        self.celdas = defaultdict(list)
+
+    def buscar(self, nombre, tipo, p, fila):
+        """La fila que ya tenía ese sitio; si no estaba, lo apunta y devuelve None."""
+        todas = palabras(nombre)
+        propias, junto = set(todas) - COMUNES, "".join(todas)
+        i, j = int(p[0] // self.CELDA), int(p[1] // self.CELDA)
+        for a in (i - 1, i, i + 1):
+            for b in (j - 1, j, j + 1):
+                for q, propias2, junto2, tipo2, fila2 in self.celdas[a, b]:
+                    d = math.dist(p, q)
+                    if d < 100 and self.mismo(d, propias, propias2, junto, junto2, tipo == tipo2):
+                        return fila2
+        self.celdas[i, j].append((p, propias, junto, tipo, fila))
+        return None
+
+    @staticmethod
+    def mismo(d, a, b, junto, junto2, mismo_tipo):
+        if not a or not b:  # "Farmacia" a secas
+            return junto == junto2 and d < 60 or mismo_tipo and d < 40
+        comun = a & b
+        if comun in (a, b) and (a == b or d < 60 and max(map(len, comun)) >= 5):
+            return True
+        s = SequenceMatcher(None, junto, junto2)
+        return s.real_quick_ratio() > .85 and s.quick_ratio() > .85 and s.ratio() > .85
+
+
+def bonito(texto):
+    """ "BAR L'ESPIGA" -> "Bar L'Espiga". Solo se tocan los nombres escritos enteros en mayúsculas."""
+    texto = " ".join(texto.split())
+    return re.sub(r"[^\W\d_]+", lambda m: m[0] if len(m[0]) == 1 and m.string[m.start() - 1:m.start()] in ("'", "’") else m[0].capitalize(), texto.lower()) if texto.isupper() else texto
+
+
+def del_censo(calles):
+    with open(DATOS / "censo.csv", encoding="utf-8-sig", newline="") as f:
+        for x in csv.DictReader(f):
+            if x["Codi_Principal_Activitat"] != "1" or len(palabras(x["Nom_Local"])) == 0 or x["Nom_Local"].strip() in ("SN", "S/N"):
+                continue
+            clave, valor = etiquetas_censo(x["Nom_Activitat"])
+            lon, lat = float(x["Longitud"]), float(x["Latitud"])
+            calle = calles.completa(x["Nom_Via"], geo.utm(lon, lat)) or bonito(x["Nom_Via"])
+            yield {"name": bonito(x["Nom_Local"]), clave: valor, "addr:street": calle, "addr:housenumber": x["Num_Policia_Inicial"].lstrip("0")}, lon, lat
+
+
+def de_overture():
+    for nombre, cat, direccion, lon, lat in json.loads((DATOS / "overture.json").read_text(encoding="utf-8")):
+        tipo = etiquetas_overture(cat)
+        if tipo:
+            yield {"name": bonito(nombre), tipo[0]: tipo[1], "cuisine": tipo[2]} | (
+                {"addr:street": bonito(direccion.replace(",", " "))} if direccion else {}), lon, lat
+
+
+def de_osm():
+    sitios = json.loads((DATOS / "lugares.json").read_text(encoding="utf-8"))["elements"]
+    # El mismo sitio puede estar como punto y como edificio: se queda el que trae la dirección.
+    for e in sorted(sitios, key=lambda e: "addr:housenumber" not in e["tags"]):
+        c = e.get("center", e)
+        yield e["tags"], c["lon"], c["lat"]
 
 
 def main():
@@ -120,24 +212,41 @@ def main():
                     borde += zip(pts, pts[1:])
             zonas[e["tags"]["ine:municipio"]] = dentro_de(borde)
 
-    tipos, munis, filas, vistos = {}, list(MUNICIPIOS), [], defaultdict(list)
-    # El mismo sitio puede estar como punto y como edificio: se queda el que trae la dirección.
-    sitios = json.loads((DATOS / "lugares.json").read_text(encoding="utf-8"))["elements"]
-    for e in sorted(sitios, key=lambda e: "addr:housenumber" not in e["tags"]):
-        t, c = e["tags"], e.get("center", e)
-        tipo = clase(t)
-        if not tipo or t.get("access") == "private":
-            continue
-        p = geo.utm(c["lon"], c["lat"])
-        muni = next((m for m, dentro in zonas.items() if dentro(p)), None)
-        nombre = " ".join(t["name"].split())
-        iguales = vistos[nombre.lower(), tipo[0]]
-        if not muni or any(math.dist(p, q) < 60 for q in iguales):
-            continue
-        iguales.append(p)
-        calle = " ".join(t[k] for k in ("addr:street", "addr:housenumber") if k in t) if "addr:street" in t else calles.cerca(p)
-        extra = " ".join(dict.fromkeys(COCINA[x.strip()] for x in t.get("cuisine", "").split(";") if x.strip() in COCINA))
-        filas.append([nombre, tipos.setdefault(tipo, len(tipos)), munis.index(muni), round(c["lon"] * 1e5), round(c["lat"] * 1e5), calle, extra])
+    munis, filas, unicos = list(MUNICIPIOS), [], Unicos()
+    for fuente in (de_osm(), del_censo(calles), de_overture()):  # de más a menos fiable
+        antes = len(filas)
+        for t, lon, lat in fuente:
+            tipo = clase(t)
+            if not tipo or t.get("access") == "private":
+                continue
+            p = geo.utm(lon, lat)
+            muni = next((m for m, dentro in zonas.items() if dentro(p)), None)
+            nombre = " ".join(t["name"].split())
+            if not muni:
+                continue
+            repetido = unicos.buscar(nombre, tipo[0], p, len(filas))
+            if repetido is not None:
+                # El censo deja muchos comercios sin tipo: lo pone la otra fuente.
+                if filas[repetido][1][0] == "Empresa":
+                    filas[repetido][1] = tipo
+                continue
+            calle = " ".join(t[k] for k in ("addr:street", "addr:housenumber") if t.get(k)) if "addr:street" in t else calles.cerca(p)
+            extra = " ".join(dict.fromkeys(COCINA[x.strip()] for x in t.get("cuisine", "").split(";") if x.strip() in COCINA))
+            filas.append([nombre, tipo, munis.index(muni), round(lon * 1e5), round(lat * 1e5), calle, extra])
+        print(fuente.__name__, len(filas) - antes)
+    # Una tienda sin tipo toma el de las demás de su nombre, si casi todas son de lo mismo.
+    hermanas = defaultdict(Counter)
+    for f in filas:
+        if f[1][0] != "Empresa":
+            hermanas["".join(palabras(f[0]))][f[1]] += 1
+    tipos = {}
+    for f in filas:
+        otras = hermanas.get("".join(palabras(f[0])))
+        if f[1][0] == "Empresa" and otras:
+            tipo, n = otras.most_common(1)[0]
+            if n >= .8 * otras.total():
+                f[1] = tipo
+        f[1] = tipos.setdefault(f[1], len(tipos))
     dato = {"tipos": list(tipos), "municipios": munis, "lugares": filas}
     (SALIDA / "lugares.json").write_text(json.dumps(dato, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(len(filas), "lugares,", len(tipos), "tipos")

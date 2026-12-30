@@ -97,6 +97,14 @@ export async function buscar(texto, señal, cerca = [2.17, 41.3873], medir = fal
   const otros = sitios.filter((s) => !exactos.includes(s));
   const repetido = (d) => sitios.some((s) => llano(s.nombre) === llano(d.nombre) && distancia(s.punto, d.punto) < 200);
   direcciones = direcciones.filter((d) => !repetido(d));
+  if (!esVia && sitios.some((s) => s.seguro)) {
+    // Photon devuelve también nombres parecidos ("Barcelona" por "Barkcelona"): si hay un sitio que coincide, van al final.
+    const palabras = llano(texto).match(/[\p{L}\d]{3,}/gu) ?? [];
+    const coincide = (d) => palabras.every((p) => llano(`${d.nombre} ${d.detalle}`).includes(p));
+    const parecidas = direcciones.filter((d) => !coincide(d));
+    direcciones = direcciones.filter(coincide);
+    return mostrar([...exactos, ...direcciones.slice(0, 2), ...otros.slice(0, 5), ...direcciones.slice(2), ...otros.slice(5), ...parecidas]).slice(0, 12);
+  }
   return mostrar(esVia ? [...direcciones, ...sitios] : [...exactos, ...direcciones.slice(0, 2), ...otros.slice(0, 5), ...direcciones.slice(2), ...otros.slice(5)]).slice(0, 12);
 }
 
@@ -113,4 +121,35 @@ async function buscarDirecciones(texto, señal) {
   const direcciones = Array.from({ length: Math.max(a.length, otros.length) }, (_, i) => [a[i], otros[i]]).flat().filter(Boolean);
   const todos = /\d/.test(calle) ? [...direcciones, ...b] : [...b, ...direcciones];
   return todos.filter((x, i) => todos.findIndex((y) => y.nombre === x.nombre && y.detalle === x.detalle) === i).slice(0, 8);
+}
+
+// "Carrer de la Diputació" -> "C/ Diputació": en la lista de paradas del móvil tiene que caber el número.
+const ABREVIADAS = [[/^(carrer|calle)/i, "C/"], [/^(avinguda|avenida)/i, "Av."], [/^(passeig|paseo)/i, "Pg."], [/^(plaça|plaza)/i, "Pl."],
+  [/^(passatge|pasaje)/i, "Ptge."], [/^carretera/i, "Ctra."]];
+const abreviar = (calle) => {
+  const [via, corta] = ABREVIADAS.find(([v]) => v.test(calle)) ?? [];
+  return via ? calle.replace(via, corta).replace(/^(\S+) (?:(?:de |del |d['’])?(?:la |les |los |las |els |el |l['’])?)(?=\S)/i, "$1 ") : calle;
+};
+
+// Calle y número más próximos a un punto del mapa; null si no hay ninguno cerca o no hay conexión.
+export async function direccionDe([lon, lat]) {
+  const [portal, cercanos] = (await Promise.allSettled([
+    pedir(`https://www.cartociudad.es/geocoder/api/geocoder/reverseGeocode?lon=${lon}&lat=${lat}`),
+    pedir(`https://photon.komoot.io/reverse?lon=${lon}&lat=${lat}&limit=5&layer=house`),
+  ])).map((r) => r.value);
+  const casas = (cercanos?.features ?? []).map(({ properties: p, geometry }) => ({ calle: p.street, numero: p.housenumber, punto: geometry.coordinates,
+    muni: MUNICIPIOS.find((m) => llano(m.nombre) === llano(p.city ?? "")) })).filter((c) => c.calle && c.numero);
+  const halladas = [];
+  if (portal?.address && portal.portalNumber) {
+    const numero = String(portal.portalNumber), palabra = llano(portal.address).split(/[^\p{L}\d]+/u).at(-1);
+    // CartoCiudad acierta más con el número y Photon escribe mejor la calle: "Carrer de València" en vez de "Calle Valencia".
+    const misma = casas.find((c) => llano(c.calle).includes(palabra));
+    halladas.push({ calle: misma?.calle ?? bonito(`${portal.tip_via ?? ""} ${portal.address}`.trim()), numero, punto: [portal.lng, portal.lat],
+      muni: MUNICIPIOS.find((m) => m.ine === portal.muniCode) });
+  }
+  for (const c of [...halladas, ...casas]) {
+    const m = distancia([lon, lat], c.punto);
+    if (m <= 150) return situar(`${abreviar(c.calle)} ${c.numero}`, c.muni ?? BARCELONA);
+  }
+  return null;
 }
