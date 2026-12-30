@@ -23,6 +23,7 @@ class Grafo(unittest.TestCase):
         cls.vias = {e["id"]: e for e in elementos if e["type"] == "way"}
         cls.puntos = {e["id"]: geo.utm(e["lon"], e["lat"]) for e in elementos if e["type"] == "node"}
         cls.calles30 = geo.Indice(geo.leer_shp(RAIZ / "datos/calles30.shp"))
+        cls.amb = {k: geo.Indice(v) for k, v in lee("datos/amb.json").items()}
         red = lee("web/datos/red.json")
         cls.nodos, cls.todas, cls.tabla = red["osm"], red["aristas"], red["vias"]
         cls.aristas = [a for a in cls.todas if a[2] or a[3]]
@@ -30,6 +31,10 @@ class Grafo(unittest.TestCase):
     def carril(self, t):
         return any(k.startswith("cycleway") and v in ("lane", "track", "opposite_lane", "opposite_track")
                    for k, v in t.items())
+
+    def dice_amb(self, via, clase, tipos, radio=4):
+        m = self.amb[clase].acompañan([self.puntos[n] for n in via["nodes"]], radio, 15)
+        return sum(any(d in tipos for d, _ in x) for x in m) >= .7 * len(m)
 
     def test_ningun_tramo_prohibido(self):
         self.assertGreater(len(self.aristas), 15000)
@@ -41,9 +46,12 @@ class Grafo(unittest.TestCase):
             self.assertNotIn(t.get("bicycle"), ("no", "dismount"), aviso)
             self.assertNotEqual(t.get("small_electric_vehicle"), "no", aviso)
             if t["highway"] in ("footway", "path"):
-                self.assertEqual(t.get("bicycle"), "designated", aviso)
+                self.assertTrue(t.get("bicycle") == "designated" or self.dice_amb(
+                    self.vias[self.tabla[a[7]][0]], "acera", ("carril", "acera"), 1), aviso)
             elif t["highway"] not in ("cycleway", "pedestrian") and not self.carril(t):
-                if int(t.get("maxspeed", "30")) > 30:  # solo si el Ayuntamiento dice 30 justo ahí
+                if int(t.get("maxspeed", "30")) > 30:  # solo si el Ayuntamiento o el AMB lo contradicen justo ahí
+                    if self.dice_amb(self.vias[self.tabla[a[7]][0]], "calzada", ("calle30", "convivencia")):
+                        continue
                     linea = [self.puntos[n] for n in self.vias[self.tabla[a[7]][0]]["nodes"]]
                     m = self.calles30.acompañan(linea, 5, 15)
                     self.assertGreaterEqual(sum(map(bool, m)), .7 * len(m), aviso)

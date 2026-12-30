@@ -42,6 +42,7 @@ class Municipal:
     exacta: bool = False      # la calle 30 cae justo encima, no en una calzada paralela
     unica: bool = False       # plataforma única
     vianants: bool = False    # calle sin vehículos motorizados
+    amb: str = ""             # tipo según el AMB: calle30 | convivencia | pacificada | vianants | carril | acera
 
 
 SIN_DATO = Municipal()
@@ -149,13 +150,15 @@ def _carril_bici(t):
     return ida, vuelta
 
 
-def _via_ciclista(t):
+def _via_ciclista(t, amb=""):
     vmax = velocidad(t.get("maxspeed")) or MAX_VMP
     compartida = t.get("foot") in ("yes", "designated", "permissive") or t.get("segregated") == "no"
     en_acera = t["highway"] != "cycleway" or t.get("footway") == "sidewalk" or t.get("surface") == "paving_stones"
     # En OSM un "cycleway" es solo para bicis salvo que se diga otra cosa; el asfalto descarta que sea acera.
+    if amb == "acera":
+        return min(vmax, 10), "bici_acera", "Acera bici según el AMB (OC 14 ter.3.e)"
     if not compartida and not en_acera and (
-            t.get("segregated") == "yes" or t.get("foot") == "no" or t.get("surface") == "asphalt"):
+            amb == "carril" or t.get("segregated") == "yes" or t.get("foot") == "no" or t.get("surface") == "asphalt"):
         return min(vmax, MAX_VMP), "bici", "Carril bici separado de los peatones (OC 14 ter.3.b)"
     if compartida or en_acera:
         return min(vmax, 10), "bici_acera", "Carril bici en acera o junto a peatones (OC 14 ter.3.e)"
@@ -166,6 +169,14 @@ def _limite_calzada(t, muni, norma):
     """(límite, motivo, avisos) o (None, motivo, avisos) si no se puede asegurar que sea de 30 o menos."""
     via = t["highway"]
     valores = [velocidad(t[k]) for k in ("maxspeed", "maxspeed:forward", "maxspeed:backward") if k in t]
+    # El tipo de calle del AMB manda sobre el límite de OSM y sobre las capas del Ayuntamiento, por decisión del usuario.
+    if muni.amb in ("calle30", "convivencia", "pacificada"):
+        tope = 30 if muni.amb == "calle30" and via != "living_street" else norma.plataforma
+        osm = max((v for v in valores if v), default=tope)
+        if muni.amb != "pacificada" or not valores:  # "pacificada" no dice el límite: si OSM lo da, vale OSM
+            nombre = {"calle30": "Calle 30", "convivencia": "Calle de convivencia", "pacificada": "Vía pacificada"}[muni.amb]
+            contra = ("amb_contradice",) if osm > 30 else ()
+            return min(tope, osm), f"{nombre} según el AMB" + (f" (OSM dice {osm} km/h)" if contra else ""), ("amb",) + contra
     if None in valores:
         return None, "Límite de velocidad ilegible en OSM", ()
     unico = sentidos(t) != (True, True)
@@ -204,7 +215,7 @@ def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
     muni: contraste municipal. paseo: la vía peatonal discurre junto a la calzada del mismo nombre.
     """
     via = t["highway"]
-    if via == "cycleway" or (via in ("footway", "path") and t.get("bicycle") == "designated"):
+    if via == "cycleway" or (via in ("footway", "path") and (t.get("bicycle") == "designated" or muni.amb in ("carril", "acera"))):
         vetado = _acceso_vetado(t)
         if vetado:
             return excluido(vetado)
@@ -213,7 +224,7 @@ def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
         s = sentidos(t)
         if s is None:
             return excluido("Sentido variable")
-        v, tipo, motivo = _via_ciclista(t)
+        v, tipo, motivo = _via_ciclista(t, muni.amb)
         return Tramo(v * s[0], v * s[1], tipo, motivo)
     if via in ("footway", "path", "steps", "corridor", "track", "bridleway"):
         return excluido("Acera, camino o paso peatonal (OC 14 ter.2.f)")
@@ -240,7 +251,8 @@ def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
             return excluido("Zona peatonal que no consta como calle (OC 14 ter.2.f)")
         if paseo:
             return excluido("Paseo o acera junto a la calzada, no es una calle peatonal (OC 14 ter.2.f)")
-        if norma.censo and not (muni.vianants or muni.unica or muni.es30 or t.get("bicycle") in ("yes", "designated")):
+        if norma.censo and not (muni.vianants or muni.unica or muni.es30 or
+                                    muni.amb in ("vianants", "convivencia", "pacificada") or t.get("bicycle") in ("yes", "designated")):
             return excluido("Peatonal en OSM, pero no consta entre las calles peatonales del Ayuntamiento")
         if t.get("tunnel") == "yes":
             return excluido("Túnel sin carril bici (RGC 38.4)")
@@ -253,6 +265,7 @@ def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
         return excluido("Superficie, no es una calle")
     if via == "service" and t.get("service") in ("parking_aisle", "driveway", "emergency_access", "drive-through"):
         return excluido("Aparcamiento o acceso privado")
+    # El "carril bici" que el AMB anota en una calzada suele ir separado y ya está como vía propia: no abre la calzada.
     bici = _carril_bici(t)
     limite, motivo, extra = _limite_calzada(t, muni, norma)
     if muni.unica and (limite or 0) > 20 or muni.unica and "sin_limite" in extra:
@@ -264,13 +277,13 @@ def clasificar(t, muni=SIN_DATO, paseo=False, norma=BARCELONA):
         calzada = "Carril bici paralelo obligatorio: calzada excluida"
     elif t.get("tunnel") == "yes":
         calzada = "Túnel sin carril bici (RGC 38.4)"
-    elif CARRETERA.search(t.get("ref", "")) and not muni.es30:
+    elif CARRETERA.search(t.get("ref", "")) and not muni.es30 and muni.amb not in ("calle30", "convivencia", "pacificada"):
         calzada = "Carretera o travesía (RGC 38.4)"
     elif limite is None:
         calzada, avisos = motivo, extra
     elif not (ida or vuelta):
         calzada, avisos = "Contradicción de sentido entre OSM y Ayuntamiento", ("conflicto",)
-    cerrada = t.get("motor_vehicle") in MOTOR_NO or muni.vianants
+    cerrada = t.get("motor_vehicle") in MOTOR_NO or muni.vianants or muni.amb == "vianants"
     if calzada is None and (cerrada or t.get("lanes") == "1") and "designated" in (t.get("psv"), t.get("bus")):
         calzada, avisos = "Reservada al bus (OC 14 ter.2): no consta permiso para VMP", ()
     if calzada is None and cerrada and not norma.peatonal:

@@ -20,6 +20,27 @@ MUNICIPIOS = {"08019": "Barcelona", "08101": "L'Hospitalet de Llobregat", "08077
               "08073": "Cornellà de Llobregat", "08217": "Sant Joan Despí", "08221": "Sant Just Desvern",
               "08211": "Sant Feliu de Llobregat", "08194": "Sant Adrià de Besòs", "08245": "Santa Coloma de Gramenet",
               "08015": "Badalona"}
+# Capa pública del visor de la bicicleta del AMB (CC BY 4.0). Cada fila es una vía con su tipo, revisado por el AMB.
+AMB = ("https://ide.amb.cat/portal/sharing/servers/e9267b084ab345e788afd291f6edfdf9/rest/services/Mobilitat/"
+       "visor_bici_pro/MapServer/0/query?")
+# "road" y vacío: carriles que trazó el propio AMB. Las aceras van aparte para no confundirlas con el carril de al lado.
+CLASES = {"cycleway": "carril", "road": "carril", None: "carril", "footway": "acera", "path": "acera", "track": "acera",
+          "pedestrian": "pedestrian"}
+
+
+def tipo_amb(general, detalle):
+    if detalle in ("Carrer de vianants", "Carrer de convivència"):
+        return "vianants" if detalle == "Carrer de vianants" else "convivencia"
+    if detalle in ("Carril bus-bici", "Vorera compartida"):
+        return "acera" if general in ("Vorera bici", "Carril bici") and detalle == "Vorera compartida" else "otro"
+    if general == "Altres vies pacificades":
+        return "pacificada" if detalle in (None, "Via pacificada", "Vía pacificada", "Carrer 30") else "otro"
+    if general == "Carril bici":
+        return "acera" if detalle == "Vorera bici" else "carril"
+    # "Otro" también se guarda: si dos tipos se solapan en una calle, no hay uno claro.
+    return {"Carrer 30": "calle30", "Vorera bici": "acera"}.get(general, "otro")
+
+
 CONSULTA = """[out:json][timeout:240];
 rel["boundary"="administrative"]["ine:municipio"~"^(MUNICIPIOS)$"]->.muni;
 .muni map_to_area->.a;
@@ -50,10 +71,35 @@ def bajar_osm(consulta, archivo, minimo):
     return leido
 
 
+def bajar_amb():
+    lugares = ",".join("'" + n.replace("'", "''") + "'" for n in MUNICIPIOS.values())
+    comun = {"where": f"amb_tip_general IS NOT NULL AND UPPER(amb_name_muni) IN ({lugares.upper()})", "f": "json"}
+    total = json.loads(pedir(AMB + urllib.parse.urlencode(comun | {"returnCountOnly": "true"})))["count"]
+    filas = []
+    while len(filas) < total:
+        pagina = json.loads(pedir(AMB + urllib.parse.urlencode(comun | {
+            "outFields": "id,amb_tip_general,amb_tip_detall,amb_estat,highway", "outSR": 25831, "geometryPrecision": 1,
+            "orderByFields": "id", "resultOffset": len(filas), "resultRecordCount": 2000}))).get("features")
+        if not pagina:
+            break
+        filas += pagina
+    if len(filas) != total or total < 20_000:
+        raise SystemExit(f"Respuesta del AMB incompleta: {len(filas)} de {total}")
+    vias = {"calzada": [], "pedestrian": [], "carril": [], "acera": []}
+    for f in filas:
+        a = f["attributes"]
+        if "geometry" not in f or a["amb_estat"] in ("Pendent de projecte", "En construcció", "En obres"):
+            continue
+        vias[CLASES.get(a["highway"], "calzada")].append([tipo_amb(a["amb_tip_general"], a["amb_tip_detall"]), f["geometry"]["paths"]])
+    (DATOS / "amb.json").write_text(json.dumps(vias), encoding="utf-8")
+    return total
+
+
 def main():
     DATOS.mkdir(exist_ok=True)
     leido = bajar_osm(CONSULTA, "osm.json", 100_000)
     bajar_osm(LUGARES, "lugares.json", 20_000)
+    print(bajar_amb(), "vías del AMB")
     fechas = {"osm": leido["osm3s"]["timestamp_osm_base"]}
 
     for conjunto, destino in (("carrers-30-bcn", "calles30"), ("carril-bici", "carril_bici"),

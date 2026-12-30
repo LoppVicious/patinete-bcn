@@ -23,7 +23,7 @@ const mapa = new maplibregl.Map({
   container: "mapa", style: await estiloMapa(), center: [2.166, 41.395], zoom: 12.6, minZoom: 10, pitchWithRotate: false, touchPitch: false,
   attributionControl: false,
 });
-mapa.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Ajuntament de Barcelona · CartoCiudad (IGN) · Photon" }), "bottom-left");
+mapa.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Ajuntament de Barcelona · AMB · CartoCiudad (IGN) · Photon" }), "bottom-left");
 const brujula = new maplibregl.NavigationControl({ showZoom: false });
 mapa.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true, fitBoundsOptions: { maxZoom: 16 } }), "bottom-right");
 mapa.addControl(brujula, "bottom-right");

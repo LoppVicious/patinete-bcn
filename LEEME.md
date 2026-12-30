@@ -62,12 +62,12 @@ node --test "tests/*.test.js"
 
 ## Qué hay en cada sitio
 
-- `generador/reglas.py`: qué vías se permiten y por qué artículo. Ante la duda, se excluye.
+- `generador/reglas.py`: qué vías se permiten y por qué artículo. Ante la duda, se excluye. El tipo de calle del AMB manda sobre el límite de OSM y el Ayuntamiento; el sentido y las prohibiciones, no.
 - `web/ruta.js`: el cálculo de rutas. Los tiempos por semáforo, giro y bajada son estimaciones (`AJUSTES` aquí y `SEGUNDOS_SEMAFORO` en `generar.py`).
 - `web/orden.js`: orden de las paradas. `web/seguir.js` y `web/navegar.js`: navegación con GPS.
 
 ## Datos
 
-© OpenStreetMap (ODbL) · Ajuntament de Barcelona, Open Data BCN (CC BY 4.0) · CartoCiudad, IGN · Photon · Mapa base OpenFreeMap.
+© OpenStreetMap (ODbL) · Ajuntament de Barcelona, Open Data BCN (CC BY 4.0) · Àrea Metropolitana de Barcelona, visor de la bicicleta (CC BY 4.0) · CartoCiudad, IGN · Photon · Mapa base OpenFreeMap.
 
 Es una ayuda, no una garantía legal: en la calle mandan las señales.

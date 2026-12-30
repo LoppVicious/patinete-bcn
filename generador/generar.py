@@ -22,6 +22,16 @@ def consta(indice, linea, radio=10):
     return bool(muestras) and sum(map(bool, muestras)) >= .7 * len(muestras)
 
 
+def tipo_amb(indices, via, linea):
+    """Tipo de calle que el AMB da a la vía en al menos el 70 % de su longitud; "" si no hay uno claro."""
+    clase = "calzada" if via in CALZADAS else {"pedestrian": "pedestrian", "cycleway": "carril"}.get(via, "acera")
+    # El AMB partió de los trazados de OSM: en una acera se exige el mismo, porque el carril bici va a pocos metros.
+    muestras = indices[clase].acompañan(linea, radio=1 if clase == "acera" else 4, paso=15)
+    votos = Counter(tipo for m in muestras for tipo in {d for d, _ in m})
+    claros = [tipo for tipo, n in votos.items() if n >= .7 * len(muestras)]
+    return claros[0] if len(claros) == 1 else ""
+
+
 def contraste(indice, linea):
     """Compara una vía de OSM con las calles 30 municipales que la acompañan."""
     if not consta(indice, linea):
@@ -196,6 +206,7 @@ def main():
     carriles = geo.Indice(geo.leer_shp(DATOS / "carril_bici.shp"))
     unicas = geo.Indice(geo.leer_shp(DATOS / "plataforma_unica.shp"))
     vianants = geo.Indice(geo.leer_shp(DATOS / "vianants.shp"))
+    amb = {clase: geo.Indice(filas) for clase, filas in json.loads((DATOS / "amb.json").read_text(encoding="utf-8")).items()}
     calzadas = geo.Indice((w["tags"]["name"], [lineas[w["id"]]]) for w in vias
                           if w["tags"]["highway"] in CALZADAS | VETADAS and "name" in w["tags"])
 
@@ -206,6 +217,8 @@ def main():
         muni = SIN_DATO
         if via in CALZADAS or via == "pedestrian":
             muni = replace(contraste(calles30, linea), unica=consta(unicas, linea), vianants=consta(vianants, linea))
+        if via not in VETADAS:
+            muni = replace(muni, amb=tipo_amb(amb, via, linea))
         paseo = False
         if via == "pedestrian" and "name" in t and t.get("area") != "yes":
             cerca = calzadas.acompañan(linea, radio=30, paso=15, al_lado=True)

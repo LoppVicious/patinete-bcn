@@ -12,8 +12,9 @@ for (const e of osm) {
   if (e.type === "way") vias.set(e.id, e);
   else if (e.type === "node") nodos.set(e.id, [e.lon, e.lat]);
 }
-// Calles que OSM da de más de 30 y el Ayuntamiento de 30: test_grafo.py las contrasta con el mapa oficial.
-const municipales = new Set(leer("../web/datos/avisos.json").municipal.map(([id]) => id));
+// Calles que OSM da de más de 30 y el Ayuntamiento o el AMB no: test_grafo.py las contrasta con los mapas oficiales.
+const avisos = leer("../web/datos/avisos.json");
+const municipales = new Set([...avisos.municipal, ...avisos.amb_contradice].map(([id]) => id));
 const clave = ([lon, lat]) => `${lon.toFixed(5)},${lat.toFixed(5)}`;
 for (const r of osm) if (r.type === "relation" && /^no_/.test(r.tags?.restriction ?? "")) {
   const de = (rol) => r.members.filter((m) => m.role === rol);

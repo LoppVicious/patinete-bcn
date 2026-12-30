@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "generador"))
 import geo
-from generar import contraste, un_solo_sentido
+from generar import contraste, tipo_amb, un_solo_sentido
 from reglas import Municipal
 
 
@@ -43,6 +43,15 @@ class Contraste(unittest.TestCase):
         x, y = geo.utm(3, 0)
         self.assertAlmostEqual(x, 500000, 3)
         self.assertAlmostEqual(y, 0, 3)
+
+    def test_una_acera_no_hereda_el_carril_de_al_lado(self):
+        vacio = geo.Indice([])
+        amb = {"calzada": vacio, "carril": geo.Indice([("carril", [[(0, 0), (100, 0)]])]),
+               "acera": geo.Indice([("acera", [[(0, 50), (100, 50)]])])}
+        self.assertEqual(tipo_amb(amb, "cycleway", [(0, 2), (100, 2)]), "carril")
+        self.assertEqual(tipo_amb(amb, "footway", [(0, 2), (100, 2)]), "")
+        self.assertEqual(tipo_amb(amb, "footway", [(0, 52), (100, 52)]), "")
+        self.assertEqual(tipo_amb(amb, "footway", [(0, 50), (100, 50)]), "acera")
 
 
 if __name__ == "__main__":

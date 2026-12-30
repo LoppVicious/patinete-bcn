@@ -164,6 +164,29 @@ class Sentidos(unittest.TestCase):
         self.assertFalse(t.permitido)
         self.assertIn("conflicto", t.avisos)
 
+    def test_el_amb_manda_en_el_tipo_de_calle(self):
+        fuera, amb = NORMAS["08101"], lambda x: Municipal(amb=x)
+        self.assertEqual(v(c("residential", amb("calle30"), norma=fuera)), (25, 25))
+        self.assertEqual(v(c("tertiary", amb("calle30"), maxspeed="50", oneway="yes")), (25, 0))
+        self.assertIn("amb_contradice", c("tertiary", amb("calle30"), maxspeed="50").avisos)
+        self.assertEqual(v(c("residential", amb("calle30"), maxspeed="20")), (20, 20))
+        self.assertEqual(v(c("residential", amb("convivencia"), norma=fuera)), (10, 10))
+        self.assertFalse(c("living_street", amb("vianants"), norma=fuera).permitido)
+        self.assertEqual(v(c("living_street", amb("vianants"))), (10, 10))
+        self.assertEqual(v(c("cycleway", amb("carril"))), (25, 25))
+        self.assertEqual(v(c("footway", amb("acera"))), (10, 10))
+        self.assertFalse(c("primary", amb("carril"), maxspeed="50", oneway="yes").permitido)
+
+    def test_el_amb_no_levanta_prohibiciones(self):
+        amb = Municipal(amb="calle30")
+        self.assertFalse(c("trunk", amb).permitido)
+        self.assertFalse(c("primary", Municipal(amb="pacificada"), maxspeed="50").permitido)
+        self.assertFalse(c("residential", amb, access="private").permitido)
+        self.assertFalse(c("residential", amb, tunnel="yes").permitido)
+        self.assertFalse(c("footway", amb).permitido)
+        self.assertFalse(c("footway", Municipal(amb="acera"), bicycle="no").permitido)
+        self.assertFalse(c("pedestrian", amb, name="Rambla de Catalunya").permitido)
+
 
 if __name__ == "__main__":
     unittest.main()
