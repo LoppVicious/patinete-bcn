@@ -124,9 +124,9 @@ test("los semáforos cuestan lo que se les diga, sin abrir tramos excluidos, y c
   assert.equal(r.segundos(punto(0, 0), [punto(1000, 0)])[0], ir().segundos);
   r.cambiarSemaforo(40); // 160 s en AB: mejor el rodeo, con medio semáforo
   assert.deepEqual(calles(ir()), ["AC", "CD", "DB"]);
-  r.excluir([{ clave: "1|1|2", cortada: true }]);
+  r.marcar([{ clave: "1|1|2", cortada: true }]);
   r.cambiarSemaforo(10);
   assert.deepEqual(calles(ir()), ["AC", "CD", "DB"]);
-  r.excluir([]);
+  r.marcar([]);
   assert.deepEqual(ir(), diez);
 });

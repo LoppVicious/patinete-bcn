@@ -37,6 +37,10 @@ def descargar(pedir, archivo):
     archivo.write_bytes(malla.tobytes())
 
 
+def completo(archivo):
+    return archivo.exists() and archivo.stat().st_size == 2 * ANCHO * ALTO
+
+
 class Alturas:
     RADIO = 2  # celdas: media de unos 20 x 25 m, para que muros y bordillos no parezcan cuestas
 

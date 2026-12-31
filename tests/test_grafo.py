@@ -6,6 +6,7 @@ import unittest
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ / "generador"))
+import correcciones
 import geo
 
 FUERA = {"motorway", "motorway_link", "trunk", "trunk_link", "steps", "track", "busway", "bus_guideway",
@@ -26,7 +27,10 @@ class Grafo(unittest.TestCase):
         cls.amb = {k: geo.Indice(v) for k, v in lee("datos/amb.json").items()}
         red = lee("web/datos/red.json")
         cls.nodos, cls.todas, cls.tabla = red["osm"], red["aristas"], red["vias"]
-        cls.aristas = [a for a in cls.todas if a[2] or a[3]]
+        # Lo que ha corregido el dueño manda sobre OSM: no se contrasta con él.
+        corregidas = correcciones.leer()
+        clave = lambda a: f"{cls.tabla[a[7]][0]}|{cls.nodos[a[0]]}|{cls.nodos[a[1]]}"
+        cls.aristas = [a for a in cls.todas if (a[2] or a[3]) and clave(a) not in corregidas]
 
     def carril(self, t):
         return any(k.startswith("cycleway") and v in ("lane", "track", "opposite_lane", "opposite_track")

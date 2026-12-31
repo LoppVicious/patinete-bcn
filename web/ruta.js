@@ -11,6 +11,7 @@ export const AJUSTES = {
   semaforo: 10,           // s de espera en cada semáforo
   lejos: 300,             // m: más allá, el punto se considera fuera de la red
 };
+const SIN_LIMITE = 20; // km/h en las calles que solo abre el usuario: no consta su límite, como en correcciones.py
 const LON0 = 2.15, LAT0 = 41.4, KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KY = 111132;
 const aXY = ([lon, lat]) => [(lon - LON0) * KX, (lat - LAT0) * KY];
 const aLonLat = ([x, y]) => [x / KX + LON0, y / KY + LAT0];
@@ -49,8 +50,9 @@ export class Red {
   constructor(datos, ajustes = {}) {
     this.k = { ...AJUSTES, ...ajustes };
     this.vias = datos.vias;
+    this.fecha = datos.fecha; // del mapa de OpenStreetMap
     this.osm = datos.osm; // id de OSM de cada nodo
-    this.excluidas = new Map(); // arista marcada por el usuario -> sus velocidades originales
+    this.marcadas = new Map(); // arista marcada por el usuario -> sus velocidades originales
     this.xy = [];
     for (let i = 0; i < datos.nodos.length; i += 2) this.xy.push(aXY([datos.nodos[i] / 1e6, datos.nodos[i + 1] / 1e6]));
     // Sentidos (2·arista, +1 si es de vuelta) que parten de cada nodo, rodando y a pie.
@@ -93,7 +95,7 @@ export class Red {
     const a = this.aristas[d >> 1], v = this.velocidad(d);
     return v ? this.#rodando(a.m, v, this.sube[d]) + a.sem * (this.k.semaforo / 10) : Infinity;
   }
-  // Cambia lo que se espera en cada semáforo, sin tocar los tramos excluidos. La búsqueda sigue siendo exacta:
+  // Cambia lo que se espera en cada semáforo, sin tocar los tramos marcados. La búsqueda sigue siendo exacta:
   // la distancia que la guía no cuenta semáforos.
   cambiarSemaforo(segundos) {
     this.k.semaforo = segundos;
@@ -339,47 +341,52 @@ export class Red {
   // La clave usa ids de OSM para que siga valiendo al regenerar la red.
   #clave(a) { return `${this.vias[a.via][0]}|${this.osm[a.u]}|${this.osm[a.v]}`; }
 
-  // Tramo entre cruces más cercano por el que se circula (o que ya está marcado); null si no hay a menos de 30 m.
+  // Tramo entre cruces más cercano, a menos de 30 m; null si no hay. Tienen preferencia los que ya se usan o están marcados;
+  // los demás (calles excluidas y aceras) solo salen si se señala justo ahí, y antes los que tienen nombre.
   tramoEn(punto) {
     const p = aXY(punto);
     let mejor = null;
     this.aristas.forEach((a, i) => {
-      if (!a.ida && !a.vuelta && !this.excluidas.has(i)) return;
+      const estorbo = a.ida || a.vuelta || this.marcadas.has(i) ? 0 : this.vias[a.via]?.[1] ? 15 : 25;
       for (let k = 1; k < a.pts.length; k++) {
         const s = a.pts[k - 1], dx = a.pts[k][0] - s[0], dy = a.pts[k][1] - s[1], l2 = dx * dx + dy * dy;
         const f = l2 ? Math.max(0, Math.min(1, ((p[0] - s[0]) * dx + (p[1] - s[1]) * dy) / l2)) : 0;
-        const d = dist(p, [s[0] + f * dx, s[1] + f * dy]);
-        if (d < 30 && (!mejor || d < mejor.d)) mejor = { d, a };
+        const d = dist(p, [s[0] + f * dx, s[1] + f * dy]) + estorbo;
+        if (d < 30 && (!mejor || d < mejor.d)) mejor = { d, a, i };
       }
     });
     if (!mejor) return null;
-    const { a } = mejor, [, nombre, tipo] = this.vias[a.via];
-    return { clave: this.#clave(a), nombre, tipo, metros: a.m, linea: a.pts.map(aLonLat) };
+    const { a, i } = mejor, [, nombre, tipo] = this.vias[a.via], { ida, vuelta } = this.marcadas.get(i) ?? a;
+    return { clave: this.#clave(a), nombre, tipo, metros: a.m, linea: a.pts.map(aLonLat), ida: Boolean(ida), vuelta: Boolean(vuelta) };
   }
 
-  // Deja excluidos exactamente estos tramos: { clave, cortada }. Por los cortados tampoco se pasa a pie en mitad
-  // de la ruta, pero sí al salir o llegar, para no dejar un portal sin acceso. Devuelve las claves que ya no existen.
-  excluir(marcas) {
+  // Aplica exactamente estas marcas: { clave, cortada, arreglo }. `arreglo` dice por dónde se puede circular según el dibujo:
+  // "no" (o nada), "ida", "vuelta" o "doble". Por los cortados tampoco se pasa a pie en mitad de la ruta, pero sí al salir o
+  // llegar, para no dejar un portal sin acceso. Devuelve las claves que ya no existen o que el mapa ya trae así.
+  marcar(marcas) {
     const poner = (i, ida, vuelta, cortada) => {
       const a = this.aristas[i];
       Object.assign(a, { ida, vuelta, cortada });
       for (const [d, n, v] of [[2 * i, a.u, ida], [2 * i + 1, a.v, vuelta]]) {
         this.seg[d] = this.#segundos(d);
         this.rueda[n] = this.rueda[n].filter((x) => x !== d);
-        if (v) this.rueda[n].push(d);
+        if (v) { this.rueda[n].push(d); this.entra.add(this.fin[d]); }
       }
     };
-    for (const [i, v] of this.excluidas) poner(i, v.ida, v.vuelta, false);
-    this.excluidas.clear();
+    for (const [i, v] of this.marcadas) poner(i, v.ida, v.vuelta, false);
+    this.marcadas.clear();
     this.vistos.clear();
     const buscadas = new Map(marcas.map((m) => [m.clave, m]));
     if (buscadas.size) this.aristas.forEach((a, i) => {
       const clave = this.#clave(a), m = buscadas.get(clave);
-      if (!m || (!a.ida && !a.vuelta)) return;
-      this.excluidas.set(i, { ida: a.ida, vuelta: a.vuelta, clave });
-      poner(i, 0, 0, Boolean(m.cortada));
+      if (!m) return;
+      const { arreglo = "no" } = m, v = Math.max(a.ida, a.vuelta) || SIN_LIMITE;
+      const ida = arreglo === "ida" || arreglo === "doble" ? v : 0, vuelta = arreglo === "vuelta" || arreglo === "doble" ? v : 0;
+      if (!ida === !a.ida && !vuelta === !a.vuelta) return;
+      this.marcadas.set(i, { ida: a.ida, vuelta: a.vuelta, clave });
+      poner(i, ida, vuelta, Boolean(m.cortada));
     });
-    const halladas = new Set([...this.excluidas.values()].map((v) => v.clave));
+    const halladas = new Set([...this.marcadas.values()].map((v) => v.clave));
     return marcas.filter((m) => !halladas.has(m.clave)).map((m) => m.clave);
   }
 

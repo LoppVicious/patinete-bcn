@@ -1,4 +1,5 @@
 // Mapa base de OpenFreeMap aclarado: calles en gris suave, parques y agua, y sin locales ni escudos de carretera.
+import "./zona.js";
 const BASE = "https://tiles.openfreemap.org/styles/bright";
 const TIERRA = "#f5f5f3", CALLE = "#dde3e9", PRINCIPAL = "#cbd5df", RAPIDA = "#b3c1d1";
 const COLOR = [ // primera coincidencia con el id de la capa
@@ -48,4 +49,28 @@ export async function estiloMapa() {
   } catch {
     return { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": TIERRA } }] };
   }
+}
+
+// --- Mapa sin conexión ---
+export async function mapaGuardado() {
+  return Boolean(await (await caches.open(MAPA_BASE.CACHE)).match(MAPA_BASE.COMPLETO));
+}
+// Guarda el mapa de toda la zona. Si se corta, al repetir solo baja lo que falte. `avance` recibe de 0 a 1.
+export async function guardarMapa(avance) {
+  const cache = await caches.open(MAPA_BASE.CACHE), leer = async (url) => (await fetch(url)).json();
+  const estilo = await leer(BASE), { url } = estilo.sources.openmaptiles, mapa = await leer(url);
+  const letras = [...new Set(estilo.layers.flatMap((c) => c.layout?.["text-font"] ?? []))]
+    .flatMap((f) => ["0-255", "256-511", "8192-8447"].map((r) => estilo.glyphs.replace("{fontstack}", f).replace("{range}", r)));
+  const dibujos = ["", "@2x"].flatMap((d) => [`${estilo.sprite}${d}.json`, `${estilo.sprite}${d}.png`]);
+  const pendientes = [BASE, url, ...letras, ...dibujos, ...MAPA_BASE.piezas(mapa.tiles[0])], total = pendientes.length;
+  let hechas = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (let u; (u = pendientes.shift());) {
+      const pieza = MAPA_BASE.pieza(new URL(u).href), ya = await cache.match(pieza.clave);
+      if (ya?.headers.get("X-Version") !== pieza.version) await MAPA_BASE.guardar(cache, pieza, await fetch(u));
+      avance(++hechas / total);
+    }
+  }));
+  await cache.put(MAPA_BASE.COMPLETO, new Response(""));
+  navigator.storage?.persist?.().catch(() => { /* el navegador decide */ });
 }

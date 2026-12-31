@@ -1,12 +1,14 @@
 import { buscar, direccionDe } from "./buscador.js";
-import { estiloMapa } from "./estilo-mapa.js";
+import { estiloMapa, guardarMapa, mapaGuardado } from "./estilo-mapa.js";
 import { diasRestantes, repartoVigente, ritmoSemaforos, sumarSemaforos } from "./memoria.js";
 import { crearNavegacion } from "./navegar.js";
 import { MAX_PARADAS } from "./orden.js";
+import { rumbo } from "./seguir.js";
 
 const $ = (id) => document.getElementById(id);
 const crear = (etiqueta, props = {}) => Object.assign(document.createElement(etiqueta), props);
-const TIPOS = { bici: "Carril bici", bici_acera: "Carril bici junto a peatones", peatonal: "Calle peatonal", calle20: "Calle sin nombre", calle30: "Calle sin nombre" };
+const TIPOS = { bici: "Carril bici", bici_acera: "Carril bici junto a peatones", peatonal: "Calle peatonal", calle20: "Calle sin nombre", calle30: "Calle sin nombre", pie: "Calle o acera sin nombre" };
+const REPOSITORIO = "https://github.com/LoppVicious/patinete-bcn";
 let salida = null, paradas = []; // { nombre, punto: [lon, lat] }; las paradas, en el orden en que se harán
 let manual = false; // el orden lo ha puesto el usuario arrastrando; si no, se busca el más rápido
 let marcas = [], peticion = 0, etapasListas = null;
@@ -52,7 +54,7 @@ const cargado = new Promise((ok) => mapa.once("load", () => {
   // Tramos marcados y el que se está eligiendo, por encima de la ruta.
   mapa.addSource("marcados", { type: "geojson", data: vacio });
   mapa.addLayer({ id: "marcados", type: "line", source: "marcados", layout: { "line-cap": "butt", "line-join": "round" },
-    paint: { "line-color": "#d93025", "line-width": grueso(3, 9), "line-dasharray": ["case", ["get", "elegido"], ["literal", [1, 0]], ["literal", [1, 0.6]]] } }, nombres);
+    paint: { "line-color": ["case", ["get", "abre"], "#188038", "#d93025"], "line-width": grueso(3, 9), "line-dasharray": ["case", ["get", "elegido"], ["literal", [1, 0]], ["literal", [1, 0.6]]] } }, nombres);
   ok();
 }));
 
@@ -60,8 +62,13 @@ const trabajador = new Worker("trabajador.js", { type: "module" });
 trabajador.onerror = () => decir("No se ha podido iniciar el cálculo de rutas. Recarga la página.", true);
 trabajador.onmessage = ({ data }) => {
   if (data.fallo) decir(data.fallo, true);
-  else if (data.lista) return;
-  else if (data.perdidas) avisar(data.perdidas.length === 1 ? "Un tramo marcado ya no coincide con el mapa." : `${data.perdidas.length} tramos marcados ya no coinciden con el mapa.`);
+  else if (data.lista) fechar(data.fecha);
+  else if (data.perdidas) {
+    // Ya corregidos en el mapa, o en calles que han cambiado: la marca sobra.
+    guardarMarcados(marcados.filter((m) => !data.perdidas.includes(m.clave)));
+    pintarMarcados();
+    avisar(data.perdidas.length === 1 ? "Quito un tramo marcado: el mapa ya ha cambiado ahí." : `Quito ${data.perdidas.length} tramos marcados: el mapa ya ha cambiado ahí.`);
+  }
   else if ("tramo" in data) elegirTramo(data.tramo);
   else if (data.id !== peticion) return;
   else if (nuevaEtapa?.id === data.id) {
@@ -81,6 +88,12 @@ const pedirEtapa = (desde, hasta) => new Promise((bien, mal) => {
 });
 const dibujar = (tramos) => mapa.getSource("ruta").setData({ type: "FeatureCollection", features: tramos.map((t) => ({
   type: "Feature", properties: { pie: t.pie, luego: Boolean(t.luego) }, geometry: { type: "LineString", coordinates: t.linea } })) });
+
+// Los datos se renuevan cada semana: si son de hace mucho, algo ha fallado o hace tiempo que no hay conexión.
+function fechar(fecha) {
+  const dia = new Date(`${fecha}T12:00`), dias = Math.floor((Date.now() - dia) / 864e5);
+  if (dias >= 0) $("fecha-mapa").textContent = `Mapa de calles del ${dia.toLocaleDateString("es", { day: "numeric", month: "long" })}${dias > 21 ? `, hace ${dias} días` : ""}.`;
+}
 
 let callar;
 function decir(texto, error = false) {
@@ -562,18 +575,22 @@ let marcados = [], elegido = null;
 try { const l = JSON.parse(localStorage.getItem("tramos-marcados")); if (Array.isArray(l)) marcados = l; } catch { /* sin almacenamiento */ }
 const pintarMarcados = () => cargado.then(() => mapa.getSource("marcados").setData({ type: "FeatureCollection",
   features: [...marcados, ...(elegido ? [{ ...elegido, elegido: true }] : [])].map((m) => ({
-    type: "Feature", properties: { clave: m.clave, elegido: Boolean(m.elegido) }, geometry: { type: "LineString", coordinates: m.linea } })) }));
+    type: "Feature", properties: { clave: m.clave, elegido: Boolean(m.elegido), abre: Boolean(m.arreglo) && m.arreglo !== "no" }, geometry: { type: "LineString", coordinates: m.linea } })) }));
 
+const motivo = (m) => m.cortada ? "Cortado" : { doble: "Doble sentido", ida: "Un solo sentido", vuelta: "Un solo sentido" }[m.arreglo] ?? "No se puede circular";
 const caducidad = (m) => { const d = diasRestantes(m); return d === Infinity ? "no caduca" : d === 1 ? "queda 1 día" : `quedan ${d} días`; };
 function elegirTramo(t) {
-  if (!t) return avisar("Aquí no hay ningún tramo por el que circular.");
+  if (!t) return avisar("Aquí no hay ninguna calle.");
   const marca = marcados.find((m) => m.clave === t.clave);
   elegido = t;
   cerrarEvitados();
   $("tramo-nombre").textContent = t.nombre || TIPOS[t.tipo];
-  $("tramo-datos").textContent = marca ? `${marca.cortada ? "Marcado como cortado" : "Marcado: no se puede circular"} el ${new Date(marca.fecha).toLocaleDateString("es")}; ${caducidad(marca)}.`
-    : `${metros(t.metros)}, entre dos cruces. La ruta lo evitará; si está cortado, durante 14 días.`;
-  $("tramo-marcar").hidden = Boolean(marca);
+  $("tramo-datos").textContent = marca ? `${motivo(marca)}. Marcado el ${new Date(marca.fecha).toLocaleDateString("es")}; ${caducidad(marca)}.`
+    : t.ida || t.vuelta ? `${metros(t.metros)}, entre dos cruces, ${t.ida && t.vuelta ? "de doble sentido" : "de un solo sentido"}. Si está cortado, se evitará 14 días.`
+      : `${metros(t.metros)}, entre dos cruces. La app no pasa por aquí.`;
+  $("tramo-marcar").hidden = Boolean(marca) || !(t.ida || t.vuelta);
+  $("marcar-abierto").hidden = Boolean(marca) || t.ida || t.vuelta;
+  $("tramo-sentidos").hidden = true;
   $("quitar-marca").hidden = !marca;
   $("renovar-marca").hidden = !marca?.cortada;
   $("tramo").hidden = false;
@@ -595,12 +612,23 @@ function cambiarMarcados(lista) {
   cerrarTramo();
   if (navegacion.activa) navegacion.rehacer(); else if (paradas.length) calcular();
 }
-const marcarTramo = (cortada) => {
+const marcarTramo = (cortada, arreglo = "no") => {
   const { clave, nombre, tipo, metros: m, linea } = elegido;
-  cambiarMarcados([...marcados, { clave, nombre, tipo, metros: m, linea, cortada, fecha: Date.now() }]);
+  cambiarMarcados([...marcados, { clave, nombre, tipo, metros: m, linea, cortada, arreglo, fecha: Date.now() }]);
 };
 $("marcar-cortado").onclick = () => marcarTramo(true);
 $("marcar-mal").onclick = () => marcarTramo(false);
+// Las flechas apuntan hacia donde va la calle en la pantalla, para no tener que saber qué sentido es cuál.
+$("marcar-abierto").onclick = $("marcar-sentido").onclick = () => {
+  const { linea, ida, vuelta } = elegido, giro = rumbo(linea[0], linea.at(-1)) - mapa.getBearing();
+  $("tramo-marcar").hidden = $("marcar-abierto").hidden = true;
+  $("tramo-sentidos").hidden = false;
+  for (const b of $("tramo-sentidos").children) {
+    b.hidden = b.dataset.arreglo === (ida && vuelta ? "doble" : ida ? "ida" : vuelta ? "vuelta" : "");
+    b.firstElementChild.style.transform = `rotate(${giro}deg)`;
+    b.onclick = () => marcarTramo(false, b.dataset.arreglo);
+  }
+};
 $("quitar-marca").onclick = () => cambiarMarcados(marcados.filter((m) => m.clave !== elegido.clave));
 $("renovar-marca").onclick = () => {
   guardarMarcados(marcados.map((m) => m.clave === elegido.clave ? { ...m, fecha: Date.now() } : m));
@@ -617,23 +645,31 @@ $("cortado").onclick = () => {
 function listarEvitados() {
   $("evitados").hidden = !marcados.length;
   $("evitados").lastElementChild.textContent = marcados.length;
-  $("evitados").setAttribute("aria-label", `Tramos que evitas: ${marcados.length}`);
+  $("evitados").setAttribute("aria-label", `Tramos marcados: ${marcados.length}`);
   if (!marcados.length) cerrarEvitados();
   $("lista-evitados").querySelector("ul").replaceChildren(...marcados.map((m) => {
     const nombre = m.nombre || TIPOS[m.tipo], fecha = new Date(m.fecha).toLocaleDateString("es", { day: "numeric", month: "short" });
     const ver = crear("button", { type: "button", className: "ver", textContent: nombre });
-    ver.append(crear("small", { textContent: `${m.cortada ? "Cortado" : "No se puede circular"} · ${fecha} · ${caducidad(m)}` }));
+    ver.append(crear("small", { textContent: `${motivo(m)} · ${fecha} · ${m.enviado ? "enviado" : caducidad(m)}` }));
     ver.onclick = () => {
       elegirTramo(m);
       mapa.easeTo({ center: m.linea[m.linea.length >> 1], zoom: 16, offset: [0, -innerHeight * .1] }); // por encima de la ficha
     };
     const quitar = crear("button", { type: "button", className: "quitar", textContent: "×" });
-    quitar.setAttribute("aria-label", `Dejar de evitar ${nombre}`);
+    quitar.setAttribute("aria-label", `Quitar la marca de ${nombre}`);
     quitar.onclick = () => { cambiarMarcados(marcados.filter((x) => x !== m)); if (marcados.length) $("cerrar-evitados").focus(); };
     const li = crear("li");
     li.append(ver, quitar);
     return li;
   }));
+  // Los cortes son pasajeros: solo se envía lo que está mal en el mapa. Lo aplica generador/correcciones.py cada semana.
+  const avisos = marcados.filter((m) => !m.cortada), nuevos = avisos.filter((m) => !m.enviado), lote = (nuevos.length ? nuevos : avisos).slice(0, 40);
+  $("nota-avisos").hidden = $("enviar-avisos").hidden = !lote.length;
+  $("enviar-avisos").textContent = !nuevos.length ? "Volver a enviar" : lote.length === 1 ? "Enviar 1 aviso" : `Enviar ${lote.length} avisos`;
+  $("enviar-avisos").href = `${REPOSITORIO}/issues/new?${new URLSearchParams({ title: "Avisos del mapa",
+    body: lote.map((m) => `- \`${m.clave}\` ${m.arreglo ?? "no"} · ${m.nombre || TIPOS[m.tipo]}`).join("\n") })}`;
+  // Después de abrir el enlace, que si no cambiaría antes de usarse.
+  $("enviar-avisos").onclick = () => setTimeout(() => guardarMarcados(marcados.map((m) => lote.includes(m) ? { ...m, enviado: true } : m)));
 }
 function cerrarEvitados() { $("lista-evitados").hidden = true; }
 $("evitados").onclick = () => {
@@ -710,7 +746,7 @@ function elegirPunto(punto) {
     b.onclick = () => { globo.remove(); const l = { nombre: nombre ?? PUNTO, punto: punto.toArray() }; elegir($(cual), l); if (!nombre) bautizar(l, direccion); };
     caja.append(b);
   }
-  const b = crear("button", { type: "button", textContent: "Marcar tramo cortado o mal" });
+  const b = crear("button", { type: "button", textContent: "Cortado o mal en el mapa" });
   b.onclick = () => { globo.remove(); trabajador.postMessage({ tramoEn: punto.toArray() }); };
   caja.append(b);
 }
@@ -737,6 +773,7 @@ if (location.protocol === "https:" || new URLSearchParams(location.search).has("
     if (salida || paradas.length || navegacion.activa || document.activeElement?.matches("input")) $("actualizar").hidden = false;
     else location.reload();
   };
+  if (sw && self.caches) ofrecerMapa();
   $("actualizar").onclick = () => location.reload(); // el reparto sigue en localStorage tras la recarga
   if (!habia) repasarCache().then((cambiado) => { if (cambiado) renovar(); }, () => { /* sin conexión */ });
   sw?.addEventListener("controllerchange", () => { if (habia) renovar(); });
@@ -744,6 +781,30 @@ if (location.protocol === "https:" || new URLSearchParams(location.search).has("
     // En el móvil la app suele quedarse abierta de fondo: se mira si hay versión nueva cada vez que se vuelve a ella.
     document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => { /* sin conexión */ }); });
   }, () => { /* sin uso sin conexión, pero la app funciona */ });
+}
+
+// Mapa de fondo para cuando no haya cobertura: se ofrece una vez sobre el mapa y siempre en el panel de la ruta.
+async function ofrecerMapa() {
+  const boton = $("guardar-mapa"), poner = (texto, activo) => { boton.textContent = texto; boton.disabled = !activo; boton.hidden = false; };
+  const LISTO = "Mapa guardado: se ve sin cobertura", OFERTA = "Guardar el mapa para verlo sin cobertura (25 MB)";
+  const rechazar = () => { $("ofrecer-mapa").hidden = true; try { localStorage.setItem("mapa-ofrecido", "si"); } catch { /* sin almacenamiento */ } };
+  $("ahora-no").onclick = rechazar;
+  $("guardar-ya").onclick = boton.onclick = async () => {
+    rechazar();
+    poner("Guardando el mapa…", false);
+    const lento = setTimeout(avisar, 300, "Guardando el mapa. Puedes seguir usando la app.");
+    try {
+      await guardarMapa((f) => poner(`Guardando el mapa… ${Math.round(100 * f)} %`, false));
+      poner(LISTO, false);
+      if (!navegacion.activa) avisar("Mapa guardado: ya se ve sin cobertura.");
+    } catch {
+      poner(OFERTA, true);
+      avisar("No se ha podido guardar el mapa entero. Inténtalo con mejor conexión.");
+    } finally { clearTimeout(lento); }
+  };
+  if (await mapaGuardado()) return poner(LISTO, false);
+  poner(OFERTA, true);
+  try { $("ofrecer-mapa").hidden = localStorage.getItem("mapa-ofrecido") === "si"; } catch { /* sin almacenamiento */ }
 }
 
 // Sin service worker, el navegador puede tener en su caché archivos de otra versión: se cambian los que no coincidan.

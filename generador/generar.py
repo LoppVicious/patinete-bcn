@@ -5,6 +5,7 @@ import pathlib
 from collections import Counter, defaultdict
 from dataclasses import replace
 
+import correcciones
 import geo
 from alturas import Alturas, desnivel
 from reglas import CALZADAS, SIN_DATO, VETADAS, Municipal, a_pie, clasificar, excluido, norma_comun
@@ -222,7 +223,7 @@ def perfil(alturas, nodos, pts, plano):
     return res
 
 
-def compactar(nodos, indice, aristas, tabla, giros):
+def compactar(nodos, indice, aristas, tabla, giros, fecha):
     """Red para el navegador: coordenadas en millonésimas de grado y geometría en diferencias."""
     micro = lambda n: (round(nodos[n]["lon"] * 1e6), round(nodos[n]["lat"] * 1e6))
     osm_de = {i: clave[0] if isinstance(clave, tuple) else clave for clave, i in indice.items()}
@@ -247,7 +248,7 @@ def compactar(nodos, indice, aristas, tabla, giros):
         # Sin origen no hay giro; un giro obligatorio hacia una vía ausente prohíbe todos los demás.
         if a in usadas and medio is not None and (b in usadas or solo):
             reglas.append([usadas[a], medio, usadas.get(b, -1), es_nodo, solo])
-    return {"nodos": coords, "osm": osm, "aristas": filas, "vias": [tabla[f] for f in vias], "giros": reglas}
+    return {"nodos": coords, "osm": osm, "aristas": filas, "vias": [tabla[f] for f in vias], "giros": reglas, "fecha": fecha}
 
 
 def main():
@@ -342,6 +343,7 @@ def main():
     espera = semaforos(nodos, xy, [(w, trozos) for w, tramo, _, trozos in red if tramo.permitido])
     indice, aristas, tabla = {}, [], []
     alturas = Alturas(DATOS / "alturas.bin")
+    arreglos = correcciones.leer()
     for w, tramo, pie, trozos in red:
         t = w["tags"]
         calle = calle_de(w)
@@ -357,20 +359,24 @@ def main():
                 # Una verja cerrada corta el paso: cada lado recibe un nodo distinto.
                 u, v = (indice.setdefault((n, w["id"], lado) if cerrado(nodos[n].get("tags", {})) else n, len(indice))
                         for n, lado in ((pts[0], 0), (pts[-1], 1)))
+                ida, vuelta = correcciones.aplicar(arreglos.pop(f"{w['id']}|{pts[0]}|{pts[-1]}", None), tramo.ida, tramo.vuelta)
+                if not (ida or vuelta or pie):
+                    continue
                 sem = 0
-                if tramo.permitido:  # los extremos se reparten entre las dos aristas contiguas
+                if ida or vuelta:  # los extremos se reparten entre las dos aristas contiguas
                     sem = sum(espera.get((n, calle), 0) for n in pts) - sum(
                         espera.get((n, calle), 0) for n in (pts[0], pts[-1])) / 2
                 metros = geo.longitud([xy[n] for n in pts])
-                desniveles = []  # decímetros de subida a la ida y a la vuelta
-                if tramo.permitido or pie:
-                    plano = any(t.get(k, "no") != "no" for k in ("bridge", "tunnel", "covered"))
-                    desniveles = [round(10 * h) for h in desnivel(perfil(alturas, nodos, pts, plano))]
-                    if not any(desniveles):
-                        desniveles = []
+                plano = any(t.get(k, "no") != "no" for k in ("bridge", "tunnel", "covered"))
+                desniveles = [round(10 * h) for h in desnivel(perfil(alturas, nodos, pts, plano))]  # decímetros a la ida y a la vuelta
+                if not any(desniveles):
+                    desniveles = []
                 if not tramo.permitido:
                     pts = [pts[i] for i in geo.simplificar([xy[n] for n in pts], 1.5)]
-                aristas.append([u, v, tramo.ida, tramo.vuelta, int(pie), round(metros, 1), round(sem, 1), fila, pts, desniveles])
+                aristas.append([u, v, ida, vuelta, int(pie), round(metros, 1), round(sem, 1), fila, pts, desniveles])
+
+    if arreglos:
+        print("Correcciones que ya no encajan con el mapa:", *arreglos.items())
 
     # Se descarta lo que ni siquiera a pie enlaza con el resto de la ciudad.
     padre = list(range(len(indice)))
@@ -416,7 +422,7 @@ def main():
         (SALIDA / nombre).write_text(json.dumps(dato, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
     guardar("mapa.geojson", {"type": "FeatureCollection", "features": mapa})
-    guardar("red.json", compactar(nodos, indice, aristas, tabla, giros_prohibidos(elementos)))
+    guardar("red.json", compactar(nodos, indice, aristas, tabla, giros_prohibidos(elementos), resumen["fechas"]["osm"][:10]))
     guardar("resumen.json", resumen)
     guardar("avisos.json", informe)
     print(json.dumps(resumen, indent=1, ensure_ascii=False))

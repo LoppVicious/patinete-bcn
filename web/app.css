@@ -41,6 +41,9 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 #sugerencias p { margin: 0; padding: 10px 18px 10px 56px; color: var(--gris); }
 #mensaje { width: fit-content; max-width: 100%; margin: 10px auto 0; padding: 9px 16px; border-radius: 20px; background: #fff; box-shadow: var(--sombra); font-size: 15px; pointer-events: auto; }
 #actualizar { display: block; min-height: 48px; margin: 10px auto 0; padding: 0 20px; border-radius: 24px; background: #fff; box-shadow: var(--sombra); pointer-events: auto; }
+#ofrecer-mapa { display: flex; width: fit-content; margin: 10px auto 0; padding: 0 4px 0 20px; border-radius: 24px; background: #fff; box-shadow: var(--sombra); pointer-events: auto; }
+#ofrecer-mapa button { min-height: 48px; } #ofrecer-mapa strong { color: var(--azul); font-weight: 600; } #ahora-no { width: 44px; font-size: 22px; text-align: center; color: var(--gris); }
+#guardar-mapa { display: block; min-height: 48px; color: var(--azul); font-weight: 500; } #guardar-mapa:disabled { color: var(--gris); }
 #actualizar strong { color: var(--azul); font-weight: 600; } #actualizar:disabled { opacity: .5; }
 #mensaje.error { color: #b3261e; }
 
@@ -53,7 +56,7 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 #cifras { display: flex; align-items: baseline; gap: 10px; }
 #tiempo { font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; } #distancia { font-size: 18px; color: var(--gris); }
 #hoja.pendiente :is(#cifras, #pie, #aviso, #recorrido) { opacity: .4; }
-#pie { color: var(--pie); } #aviso { color: #1f2328; } #notas { color: var(--gris); font-size: 14px; }
+#pie { color: var(--pie); } #aviso { color: #1f2328; } :is(#notas, #fecha-mapa) { color: var(--gris); font-size: 14px; }
 #detalle { padding-top: 6px; }
 #paradas .quitar { flex: none; width: 44px; height: 44px; font-size: 24px; text-align: center; color: var(--gris); }
 .numero { flex: none; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 14px; background: #d93025; color: #fff; font: 600 15px/28px system-ui, sans-serif; text-align: center; }
@@ -73,7 +76,7 @@ ol, ul { list-style: none; margin: 0; padding: 0; }
 
 /* Navegación: textos grandes, para leer de un vistazo */
 body:not(.navegando) :is(#guia, #barra, #limite, #centrar, #desviar, #cortado) { display: none; }
-.navegando :is(#viaje, #hoja, #actualizar, .maplibregl-ctrl-bottom-right) { display: none !important; }
+.navegando :is(#viaje, #hoja, #actualizar, #ofrecer-mapa, .maplibregl-ctrl-bottom-right) { display: none !important; }
 #guia { position: fixed; z-index: 2; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; max-width: 420px; display: flex; align-items: center; gap: 16px; min-height: 104px; padding: 14px 18px; border-radius: 26px; background: #134a9e; color: #fff; box-shadow: var(--sombra); }
 #guia svg { flex: none; width: 52px; height: 52px; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 #guia span, #guia strong { display: block; } #lejos { font-size: 18px; } #titulo { font-size: 24px; line-height: 1.2; font-weight: 600; } #via { font-size: 17px; } #via:empty { display: none; }
@@ -97,6 +100,7 @@ body:not(.navegando) :is(#guia, #barra, #limite, #centrar, #desviar, #cortado) {
 #tramo { position: fixed; z-index: 4; bottom: 0; left: 0; right: 0; max-width: 444px; padding: 20px 20px calc(16px + env(safe-area-inset-bottom)); background: #fff; border-radius: 26px 26px 0 0; box-shadow: 0 -2px 20px #0003; animation: subir .2s ease-out; }
 #tramo p { margin: 0 0 14px; } #tramo strong { display: block; font-size: 22px; font-weight: 600; } #tramo span { color: var(--gris); }
 #tramo button { display: block; width: 100%; min-height: 54px; margin-top: 8px; border-radius: 27px; background: var(--linea); font-size: 17px; font-weight: 600; text-align: center; }
+#tramo #marcar-abierto { background: #146c34; color: #fff; } #tramo-sentidos i { display: inline-block; width: 28px; margin-right: 10px; font: 700 24px/1 system-ui, sans-serif; }
 #tramo #marcar-cortado { background: #b3261e; color: #fff; } #tramo #cancelar-tramo { background: none; color: var(--gris); }
 
 /* Tramos marcados: botón en el mapa y lista */
@@ -110,6 +114,8 @@ body:has(#lista-evitados:not([hidden])) #evitados { visibility: hidden; }
 #lista-evitados li { display: flex; align-items: center; border-top: 1px solid var(--linea); }
 #lista-evitados .ver { flex: 1; min-width: 0; min-height: 60px; padding: 8px 0; outline-offset: -3px; } #lista-evitados small { display: block; color: var(--gris); font-size: 14px; }
 #lista-evitados .quitar { flex: none; width: 48px; height: 48px; font-size: 24px; text-align: center; color: var(--gris); }
+#nota-avisos { margin: 0; padding: 10px 12px 0 0; border-top: 1px solid var(--linea); color: var(--gris); font-size: 14px; }
+#enviar-avisos { flex: none; margin: 8px 12px 0 0; border-radius: 27px; background: var(--azul); color: #fff; font: 600 17px/54px system-ui, sans-serif; text-align: center; text-decoration: none; }
 #cerrar-evitados { flex: none; min-height: 54px; margin: 8px 12px 0 0; border-radius: 27px; background: var(--linea); font-size: 17px; font-weight: 600; text-align: center; }
 
 /* Mapa: marcas y botones redondos */

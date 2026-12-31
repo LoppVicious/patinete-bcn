@@ -1,9 +1,12 @@
 """Descarga los datos de origen en datos/. Uso: py generador/descargar.py"""
+import http.client
 import io
 import json
 import pathlib
 import re
 import ssl
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -61,8 +64,16 @@ out tags center qt;"""
 
 
 def pedir(url, cuerpo=None):
-    with urllib.request.urlopen(urllib.request.Request(url, cuerpo, AGENTE), timeout=300, context=TLS) as r:
-        return r.read()
+    # Overpass y el IGN fallan a ratos por exceso de peticiones: se espera y se vuelve a intentar.
+    for espera in (15, 60, 180, None):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, cuerpo, AGENTE), timeout=300, context=TLS) as r:
+                return r.read()
+        except (OSError, http.client.HTTPException) as e:
+            if espera is None or isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429:
+                raise
+            print(f"{url[:60]}: {e}. Se reintenta en {espera} s", flush=True)
+            time.sleep(espera)
 
 
 def bajar_osm(consulta, archivo, minimo):
@@ -134,7 +145,8 @@ def main():
     leido = bajar_osm(CONSULTA, "osm.json", 100_000)
     bajar_osm(LUGARES, "lugares.json", 20_000)
     print(bajar_amb(), "vías del AMB")
-    alturas.descargar(pedir, DATOS / "alturas.bin")
+    if not alturas.completo(DATOS / "alturas.bin"):  # el terreno no cambia: basta con bajarlo una vez
+        alturas.descargar(pedir, DATOS / "alturas.bin")
     fechas = {"osm": leido["osm3s"]["timestamp_osm_base"], "censo": bajar_censo(), "overture": bajar_overture()}
 
     for conjunto, destino in (("carrers-30-bcn", "calles30"), ("carril-bici", "carril_bici"),

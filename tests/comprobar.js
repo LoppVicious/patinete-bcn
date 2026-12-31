@@ -22,6 +22,7 @@ for (const r of osm) if (r.type === "relation" && /^no_/.test(r.tags?.restrictio
   if (via?.type === "node" && nodos.has(via.ref)) for (const a of de("from")) for (const b of de("to"))
     if (a.ref !== b.ref) prohibidos.set(`${a.ref}|${clave(nodos.get(via.ref))}|${b.ref}`, r.id);
 }
+const corregidas = new Set(Object.keys(leer("../generador/correcciones.json")).map((k) => Number(k.split("|")[0])));
 export const metros = (a, b) => Math.hypot((a[0] - b[0]) * 83500, (a[1] - b[1]) * 111132);
 
 // Metros recorridos a lo largo de la vía hasta el punto más próximo a p.
@@ -49,7 +50,9 @@ export function comprobar(r, nombre) {
     const id = red.vias[s.via][0], via = vias.get(id), t = via.tags, aviso = `${nombre}: way ${id}`;
     assert.ok(s.v > 0 && s.v <= 25, aviso);
     assert.ok(!/^(motorway|trunk|steps|busway)/.test(t.highway), aviso);
-    assert.ok(!["no", "private"].includes(t.access) && t.bicycle !== "no", aviso);
+    const paraBicis = t.highway === "cycleway" && ["yes", "designated"].includes(t.bicycle);
+    assert.ok((paraBicis || !["no", "private"].includes(t.access)) && t.bicycle !== "no" || corregidas.has(id), aviso);
+    if (corregidas.has(id)) { previo = id; continue; } // manda el dueño de la app
     const carril = Object.entries(t).some(([k, v]) => k.startsWith("cycleway") && /lane|track/.test(v));
     if (!carril) {
       assert.ok(!(parseInt(t.maxspeed) > 30) || municipales.has(id), aviso);

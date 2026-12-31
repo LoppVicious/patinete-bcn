@@ -5,13 +5,13 @@ const red = fetch("datos/red.json").then((r) => {
   if (!r.ok) throw new Error();
   return r.json();
 }).then((d) => new Red(d)).catch(() => { throw new Error("No se ha podido cargar la red de calles. Recarga la página."); });
-red.then(() => postMessage({ lista: true }), (e) => postMessage({ fallo: e.message }));
+red.then((r) => postMessage({ lista: true, fecha: r.fecha }), (e) => postMessage({ fallo: e.message }));
 
 let tiempos = new Map(); // se cambia por otro, en vez de vaciarlo, para no dejar a medias un cálculo en curso
 let ultima = 0;
 onmessage = async ({ data }) => {
   if (data.marcas) {
-    const perdidas = (await red).excluir(data.marcas);
+    const perdidas = (await red).marcar(data.marcas);
     tiempos = new Map();
     if (perdidas.length) postMessage({ perdidas });
     return;

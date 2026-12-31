@@ -27,6 +27,7 @@
     <ul id="sugerencias" hidden></ul>
   </form>
   <p id="mensaje" role="status" hidden></p>
+  <p id="ofrecer-mapa" hidden><button type="button" id="guardar-ya">Mapa sin cobertura · <strong>Guardar (25 MB)</strong></button><button type="button" id="ahora-no" aria-label="No guardar el mapa">×</button></p>
   <button type="button" id="actualizar" hidden>Hay una versión nueva · <strong>Actualizar</strong></button>
 </div>
 <section id="hoja" aria-label="Ruta" hidden>
@@ -37,6 +38,8 @@
   <div id="detalle" hidden>
     <label id="vuelta">Volver a la salida al terminar<input id="volver" type="checkbox"></label>
     <p id="notas"></p>
+    <p id="fecha-mapa"></p>
+    <button type="button" id="guardar-mapa" hidden></button>
     <details id="recorrido"><summary>Calle a calle</summary><ol id="pasos"></ol></details>
     <button type="button" id="vaciar">Borrar la ruta</button>
   </div>
@@ -55,6 +58,13 @@
   <div id="tramo-marcar">
     <button type="button" id="marcar-cortado">Está cortado</button>
     <button type="button" id="marcar-mal">No se puede circular</button>
+    <button type="button" id="marcar-sentido">El sentido está mal</button>
+  </div>
+  <button type="button" id="marcar-abierto">Sí se puede circular</button>
+  <div id="tramo-sentidos" role="group" aria-label="Por dónde se puede circular">
+    <button type="button" data-arreglo="doble"><i aria-hidden="true">↕</i>En los dos sentidos</button>
+    <button type="button" data-arreglo="ida"><i aria-hidden="true">↑</i>Solo hacia aquí</button>
+    <button type="button" data-arreglo="vuelta"><i aria-hidden="true">↓</i>Solo hacia aquí</button>
   </div>
   <button type="button" id="renovar-marca">Sigue cortado</button>
   <button type="button" id="quitar-marca">Quitar la marca</button>
@@ -62,8 +72,10 @@
 </section>
 <button type="button" id="evitados" class="maplibregl-ctrl" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M7.5 12h9"/></svg><b></b></button>
 <section id="lista-evitados" role="dialog" aria-labelledby="titulo-evitados" hidden>
-  <h2 id="titulo-evitados">Tramos que evitas</h2>
+  <h2 id="titulo-evitados">Tramos marcados</h2>
   <ul></ul>
+  <p id="nota-avisos">Para corregirlos en el mapa se envían a GitHub, donde se ve la calle, pero no tus paradas.</p>
+  <a id="enviar-avisos" target="_blank" rel="noopener"></a>
   <button type="button" id="cerrar-evitados">Cerrar</button>
 </section>
 <section id="barra" aria-label="Navegación">
