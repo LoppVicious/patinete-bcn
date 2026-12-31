@@ -8,7 +8,7 @@ from dataclasses import replace
 import correcciones
 import geo
 from alturas import Alturas, desnivel
-from reglas import CALZADAS, SIN_DATO, VETADAS, Municipal, a_pie, clasificar, excluido, norma_comun
+from reglas import CALZADAS, PRINCIPALES, SIN_DATO, VETADAS, Municipal, a_pie, clasificar, excluido, norma_comun, velocidad
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 DATOS, SALIDA = RAIZ / "datos", RAIZ / "web" / "datos"
@@ -17,8 +17,22 @@ MINIMO_SENTIDO = 20
 # Un carril bici más corto (m) suele ser el cruce de otra calle: no se deduce su nombre por cercanía.
 MINIMO_NOMBRE = 30
 SEGUNDOS_SEMAFORO = 10
-# Calles que el AMB da de 30 y el usuario ha visto que no lo son: en su calzada deciden el Ayuntamiento y OSM.
-SIN_AMB = {"Passeig de Fabra i Puig", "Rambla de Fabra i Puig"}
+# Calles revisadas con el usuario. En sus trozos dudosos no basta con que el AMB diga que son de 30: la primera no lo es
+# y las demás tienen su propio carril bici, así que la calzada no hace falta.
+SIN_AMB = {
+    "08019": {"Passeig de Fabra i Puig", "Rambla de Fabra i Puig",
+              "Avinguda de la Reina Maria Cristina", "Carrer d'Escòcia", "Carrer de la Indústria", "Carrer de Numància",
+              "Via Augusta", "Carrer del Pare Manyanet", "Passeig de Sant Antoni", "Passeig de Lluís Companys",
+              "Carrer de Sant Antoni Maria Claret", "Carrer de Mallorca", "Ronda del Guinardó",
+              "Carrer de Ramon Trias Fargas", "Carrer de l'Escorial", "Avinguda Meridiana",
+              "Passeig Marítim de la Barceloneta - Oriol Bohigas i Guardiola", "Camí de la Cadena", "Carrer de Felip II",
+              "Carrer del Doctor Fleming", "Carrer de la Marina", "Carrer del Pont del Treball Digne", "Avinguda d'Icària",
+              "Carrer de Dublín", "Passeig de la Zona Franca", "Plaça del Cinc d'Oros", "Passeig de Gràcia",
+              "Rambla de Guipúscoa"},
+    "08077": {"Avinguda dels Països Catalans"},
+    "08101": {"Carretera del Mig", "Avinguda de Josep Tarradellas i Joan", "Carrer d'Amadeu Torner"},
+    "08211": {"Carretera de Laureà Miró", "Carretera del Sànson"},
+}
 SENTIDO = {"Dir 1": (True, False), "Dir -1": (False, True), "Dir 0": (True, True)}
 
 
@@ -53,6 +67,18 @@ def tipo_amb(indices, via, linea, bicis=False):
     if not tipo and bicis:
         tipo = next(filter(None, (_tipo_claro(indices[c], linea, r) for r in (1, 4) for c in ("acera", "carril"))), "")
     return tipo
+
+
+def dudosa(t, muni, censo):
+    """¿Tiene la calzada varios carriles por sentido y nadie más que el AMB asegura que sea de 30?
+
+    censo: ¿publica el municipio todas sus calles 30?
+    """
+    carriles = t.get("lanes", "")
+    if not carriles.isdigit() or int(carriles) <= (1 if t.get("oneway") == "yes" else 2) or muni.es30:
+        return False
+    limite = max((velocidad(t[k]) or 0 for k in ("maxspeed", "maxspeed:forward", "maxspeed:backward") if k in t), default=0)
+    return limite > 30 or censo and t["highway"] in PRINCIPALES
 
 
 def contraste(indice, linea):
@@ -286,7 +312,7 @@ def main():
         muni = SIN_DATO
         if via in CALZADAS or via == "pedestrian":
             muni = replace(contraste(calles30, linea), unica=consta(unicas, linea), vianants=consta(vianants, linea))
-        if via not in VETADAS and not (via in CALZADAS and t.get("name") in SIN_AMB):
+        if via not in VETADAS:
             muni = replace(muni, amb=tipo_amb(amb, via, linea, t.get("bicycle") in ("yes", "designated")))
         paseo = False
         if via == "pedestrian" and "name" in t and t.get("area") != "yes":
@@ -295,7 +321,10 @@ def main():
         municipios = {municipio[n] for n in w["nodes"]} - {None}
         if not municipios:
             continue
-        tramo = clasificar(t, muni, paseo, norma_comun(municipios))
+        norma = norma_comun(municipios)
+        if via in CALZADAS and any(t.get("name") in SIN_AMB.get(m, ()) for m in municipios) and dudosa(t, muni, norma.censo):
+            muni = replace(muni, amb="")
+        tramo = clasificar(t, muni, paseo, norma)
         avisos = list(tramo.avisos)
         if via == "cycleway" and tramo.ida and tramo.vuelta and t.get("cycleway") not in ("crossing", "traffic_island"):
             # El Ayuntamiento anota "unidireccional" o "bidireccional" en cada carril bici.

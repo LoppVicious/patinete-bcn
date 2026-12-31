@@ -7,7 +7,9 @@ import unittest
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ / "generador"))
 import correcciones
+import generar
 import geo
+from reglas import Municipal
 
 FUERA = {"motorway", "motorway_link", "trunk", "trunk_link", "steps", "track", "busway", "bus_guideway",
          "construction", "proposed", "corridor", "elevator", "platform", "bridleway"}
@@ -63,13 +65,22 @@ class Grafo(unittest.TestCase):
                     self.assertGreaterEqual(sum(map(bool, m)), .7 * len(m), aviso)
                 self.assertNotEqual(t.get("tunnel"), "yes", aviso)
 
-    def test_fabra_i_puig(self):
-        # El AMB la da entera de 30 y no lo es: por sus trozos de varios carriles, solo donde lo diga el Ayuntamiento.
-        for via in {self.tabla[a[7]][0] for a in self.aristas if self.tabla[a[7]][1].endswith("Fabra i Puig")}:
+    def test_calles_revisadas(self):
+        # Por la calzada de varios carriles de estas calles, solo donde el Ayuntamiento diga que es de 30.
+        nombres = generar.SIN_AMB["08019"]
+        for via in {self.tabla[a[7]][0] for a in self.aristas if self.tabla[a[7]][1] in nombres}:
             t = self.vias[via]["tags"]
-            if t["highway"] in ("primary", "secondary", "tertiary") and t.get("lanes") != ("1" if t.get("oneway") == "yes" else "2"):
+            if int(t.get("maxspeed", 30)) >= 30 and t["highway"] in ("primary", "secondary", "tertiary") and int(t.get("lanes", 0)) > (1 if t.get("oneway") == "yes" else 2):
                 m = self.calles30.acompañan([self.puntos[n] for n in self.vias[via]["nodes"]], 10, 15)
-                self.assertGreaterEqual(sum(map(bool, m)), .7 * len(m), f"way {via}: {t}")
+                self.assertTrue(self.carril(t) or sum(map(bool, m)) >= .7 * len(m), f"way {via}: {t}")
+
+    def test_dudosa(self):
+        t = {"highway": "primary", "lanes": "3", "oneway": "yes", "maxspeed": "30"}
+        self.assertTrue(generar.dudosa(t, Municipal(), True))
+        self.assertFalse(generar.dudosa(t, Municipal(True), True))
+        self.assertFalse(generar.dudosa(t, Municipal(), False))  # sin lista municipal, basta con que OSM no lo contradiga
+        self.assertTrue(generar.dudosa(t | {"maxspeed": "50"}, Municipal(), False))
+        self.assertFalse(generar.dudosa(t | {"lanes": "1"}, Municipal(), True))
 
     def test_nunca_en_sentido_contrario(self):
         for a in self.aristas:
