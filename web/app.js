@@ -147,7 +147,8 @@ function listarOpciones() {
 function preferir(cual) {
   if (cual === estilo || !planes[cual] || !etapasListas) return;
   estilo = cual;
-  pintar({ etapas: planes[cual], ahorro: ahorroPlan });
+  // Las otras rutas llegan sin saber a qué parada va cada etapa: es la misma que en la ruta que se ve.
+  pintar({ etapas: planes[cual].map((e, k) => ({ ...e, hasta: etapasListas[k].lugar ? k + 1 : 0 })), ahorro: ahorroPlan });
 }
 
 // Los datos se renuevan cada semana: si son de hace mucho, algo ha fallado o hace tiempo que no hay conexión.
@@ -371,8 +372,6 @@ async function pintar({ etapas, ahorro }) {
   let reloj = 0;
   const datos = new Map(etapasListas.map((e, k) => [e.lugar, { s: reloj += e.segundos, numero: k + 1 }]));
   paradas = etapasListas.filter((e) => e.lugar).map((e) => e.lugar);
-  // Las paradas quedan en el orden de la ruta: las demás rutas, que van por el mismo, se renumeran igual.
-  for (const l of Object.values(planes)) l.forEach((e, k) => { e.hasta = etapas[k].hasta && k + 1; });
   guardar();
   listar(datos);
   $("tiempo").textContent = duracion(reloj);

@@ -44,20 +44,20 @@ onmessage = async ({ data }) => {
     if (!plan) return;
     postMessage({ id, plan });
     // Con la ruta ya en pantalla se buscan las otras, por las mismas paradas y en el mismo orden.
-    const camino = [0, ...plan.etapas.map((e) => e.hasta)], otras = {};
+    const camino = [0, ...plan.etapas.map((e) => e.hasta)];
     for (const otro of Object.keys(ESTILOS)) {
       if (otro === estilo) continue;
-      otras[otro] = [];
+      const etapas = [];
       for (let i = 1; i < camino.length; i++) {
         await new Promise((ok) => setTimeout(ok));
         if (id !== ultima) return;
         lista.cambiarEstilo(otro);
         const { sentidos, ...etapa } = lista.calcular(lugares[camino[i - 1]].punto, lugares[camino[i]].punto);
-        otras[otro].push(etapa);
+        etapas.push(etapa);
         lista.cambiarEstilo(estilo); // un tramo marcado o un semáforo pueden llegar entre medias
       }
+      postMessage({ id, otras: { [otro]: etapas } });
     }
-    postMessage({ id, otras });
   } catch (e) {
     postMessage({ id, error: e.message });
   }
