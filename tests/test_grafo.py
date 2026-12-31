@@ -63,6 +63,14 @@ class Grafo(unittest.TestCase):
                     self.assertGreaterEqual(sum(map(bool, m)), .7 * len(m), aviso)
                 self.assertNotEqual(t.get("tunnel"), "yes", aviso)
 
+    def test_fabra_i_puig(self):
+        # El AMB la da entera de 30 y no lo es: por sus trozos de varios carriles, solo donde lo diga el Ayuntamiento.
+        for via in {self.tabla[a[7]][0] for a in self.aristas if self.tabla[a[7]][1].endswith("Fabra i Puig")}:
+            t = self.vias[via]["tags"]
+            if t["highway"] in ("primary", "secondary", "tertiary") and t.get("lanes") != ("1" if t.get("oneway") == "yes" else "2"):
+                m = self.calles30.acompañan([self.puntos[n] for n in self.vias[via]["nodes"]], 10, 15)
+                self.assertGreaterEqual(sum(map(bool, m)), .7 * len(m), f"way {via}: {t}")
+
     def test_nunca_en_sentido_contrario(self):
         for a in self.aristas:
             via = self.vias[self.tabla[a[7]][0]]

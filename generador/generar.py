@@ -17,6 +17,8 @@ MINIMO_SENTIDO = 20
 # Un carril bici más corto (m) suele ser el cruce de otra calle: no se deduce su nombre por cercanía.
 MINIMO_NOMBRE = 30
 SEGUNDOS_SEMAFORO = 10
+# Calles que el AMB da de 30 y el usuario ha visto que no lo son: en su calzada deciden el Ayuntamiento y OSM.
+SIN_AMB = {"Passeig de Fabra i Puig", "Rambla de Fabra i Puig"}
 SENTIDO = {"Dir 1": (True, False), "Dir -1": (False, True), "Dir 0": (True, True)}
 
 
@@ -284,7 +286,7 @@ def main():
         muni = SIN_DATO
         if via in CALZADAS or via == "pedestrian":
             muni = replace(contraste(calles30, linea), unica=consta(unicas, linea), vianants=consta(vianants, linea))
-        if via not in VETADAS:
+        if via not in VETADAS and not (via in CALZADAS and t.get("name") in SIN_AMB):
             muni = replace(muni, amb=tipo_amb(amb, via, linea, t.get("bicycle") in ("yes", "designated")))
         paseo = False
         if via == "pedestrian" and "name" in t and t.get("area") != "yes":

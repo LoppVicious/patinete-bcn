@@ -1,4 +1,4 @@
-self.VERSION = "8f28023aa225";
+self.VERSION = "28faa4e97e54";
 self.ARCHIVOS = {
 "index.html": "a6b70ee74028a7feff513c01e27d5786c369f45328ac77272e6479d3614ad997",
 "app.css": "54ff13c1b3c6fadd01f898424d310e0b14543befdae974f26eb39f0f3b829d41",
@@ -17,7 +17,7 @@ self.ARCHIVOS = {
 "zona.js": "40bdc78b7e49b48c966cf9d6ee249f7e04e6ec584956c7f52635f9563970e41a",
 "lib/maplibre-gl.js": "e9981d3455ab05bc493f11b7ec16148d4445335722dc1f48effb8abccf896db9",
 "lib/maplibre-gl.css": "ab1e70d59ec40465bae7e7030da2f3ccf28133fd502e62bd598eefbadfd7a732",
-"datos/red.json": "9a869023139c9fba946137145cead3d7cfb636bbf1c9bfd3d6d80be7771b66ed",
+"datos/red.json": "60cfa6fecf2b1a2035f7c6429ffc05a8dc53ef808fe4c3ec7dc81f3cedc80625",
 "datos/lugares.json": "adb6719d05a5e8c7b7764dceb99debd31e59a997944fbad415d70dea918f020e",
 "datos/portales.json": "06059fc53c24bf89b37acb4911f56a7cff1d7b9bcd1652e6f070617c90ac3a1f",
 "manifest.webmanifest": "40be21a5ad1ac7e5adc0ce3fd6951b98776e7f99c7fbab8cba8cfe7672e197a6",
