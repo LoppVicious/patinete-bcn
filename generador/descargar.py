@@ -16,6 +16,10 @@ import certifi
 import alturas
 
 DATOS = pathlib.Path(__file__).resolve().parent.parent / "datos"
+# Lo último que se bajó del Ayuntamiento: cambia cada trimestre como mucho, y su web no deja descargarlo desde GitHub.
+COPIA = pathlib.Path(__file__).resolve().parent / "ayuntamiento.zip"
+MUNICIPALES = {"censo": "cens-locals-planta-baixa-act-economica", "calles30": "carrers-30-bcn", "carril_bici": "carril-bici",
+               "plataforma_unica": "carrers-plataforma-unica-bcn", "vianants": "carrers-vianants-bcn"}
 # El almacén de Windows puede tener raíces caducadas; certifi trae las vigentes.
 TLS = ssl.create_default_context(cafile=certifi.where())
 AGENTE = {"User-Agent": "ruta-vmp-bcn/0.1"}
@@ -92,10 +96,40 @@ def recurso_ultimo(conjunto, fin):
     return max((r for r in recursos if r["name"][:4].isdigit() and r["name"].lower().endswith(fin)), key=lambda r: r["name"][:7])
 
 
-def bajar_censo():
-    censo = recurso_ultimo("cens-locals-planta-baixa-act-economica", ".csv")
-    (DATOS / "censo.csv").write_bytes(pedir(censo["url"]))
-    return censo["name"][:4]
+def bajar_municipales():
+    """Censo de locales y capas de calles del Ayuntamiento: los de la copia, salvo que haya otros más nuevos. Devuelve sus fechas."""
+    fechas, archivos = {}, {}
+    if COPIA.exists():
+        with zipfile.ZipFile(COPIA) as z:
+            archivos = {n: z.read(n) for n in z.namelist()}
+        fechas = json.loads(archivos.pop("fechas.json"))
+    antes = dict(fechas)
+    for destino, conjunto in MUNICIPALES.items():
+        try:
+            ultimo = recurso_ultimo(conjunto, ".csv" if destino == "censo" else ".zip")
+            fecha = ultimo["name"][:4 if destino == "censo" else 7]
+            if fecha == fechas.get(destino):
+                continue
+            datos = pedir(ultimo["url"])
+        except urllib.error.HTTPError as e:
+            if e.code != 403 or destino not in fechas:
+                raise
+            print(f"::warning::El Ayuntamiento no deja bajar {destino}: se usa el de {fechas[destino]}. Ejecuta descargar.py en un ordenador.")
+            continue
+        if destino == "censo":
+            archivos["censo.csv"] = datos
+        else:
+            with zipfile.ZipFile(io.BytesIO(datos)) as z:
+                archivos |= {destino + n[-4:].lower(): z.read(n) for n in z.namelist() if n.lower().endswith((".shp", ".dbf"))}
+        fechas[destino] = fecha
+    for n, contenido in archivos.items():
+        (DATOS / n).write_bytes(contenido)
+    if fechas != antes:
+        with zipfile.ZipFile(COPIA, "w", zipfile.ZIP_LZMA) as z:
+            for n, contenido in archivos.items():
+                z.writestr(n, contenido)
+            z.writestr("fechas.json", json.dumps(fechas))
+    return fechas
 
 
 def bajar_overture():
@@ -147,16 +181,7 @@ def main():
     print(bajar_amb(), "vías del AMB")
     if not alturas.completo(DATOS / "alturas.bin"):  # el terreno no cambia: basta con bajarlo una vez
         alturas.descargar(pedir, DATOS / "alturas.bin")
-    fechas = {"osm": leido["osm3s"]["timestamp_osm_base"], "censo": bajar_censo(), "overture": bajar_overture()}
-
-    for conjunto, destino in (("carrers-30-bcn", "calles30"), ("carril-bici", "carril_bici"),
-                              ("carrers-plataforma-unica-bcn", "plataforma_unica"), ("carrers-vianants-bcn", "vianants")):
-        ultimo = recurso_ultimo(conjunto, ".zip")
-        with zipfile.ZipFile(io.BytesIO(pedir(ultimo["url"]))) as z:
-            for n in z.namelist():
-                if n.lower().endswith((".shp", ".dbf")):
-                    (DATOS / (destino + n[-4:].lower())).write_bytes(z.read(n))
-        fechas[destino] = ultimo["name"][:7]
+    fechas = {"osm": leido["osm3s"]["timestamp_osm_base"], "overture": bajar_overture(), **bajar_municipales()}
     (DATOS / "fechas.json").write_text(json.dumps(fechas), encoding="utf-8")
     print(fechas, len(leido["elements"]), "elementos OSM")
 

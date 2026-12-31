@@ -40,7 +40,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add generador/correcciones.json web
+          git add generador/correcciones.json generador/ayuntamiento.zip web
           git commit -m "Datos actualizados"
           git push
           gh workflow run publicar.yml
