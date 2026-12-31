@@ -133,7 +133,7 @@ def bajar_municipales():
 
 
 def bajar_overture():
-    """Comercios de Overture Maps. Los que solo vienen de registros mercantiles no se bajan: muchos no son un local."""
+    """Comercios y portales de Overture Maps. Los comercios que solo vienen de registros mercantiles no se bajan: muchos no son un local."""
     import duckdb  # solo hace falta aquí: py -m pip install duckdb
     lista = pedir(OVERTURE + "/?list-type=2&prefix=release/&delimiter=/").decode()
     version = max(re.findall(r"<Prefix>release/([\d.-]+)/</Prefix>", lista))
@@ -147,6 +147,14 @@ def bajar_overture():
     if len(filas) < 40_000:
         raise SystemExit(f"Respuesta de Overture incompleta: {len(filas)}")
     (DATOS / "overture.json").write_text(json.dumps(filas, ensure_ascii=False), encoding="utf-8")
+    # Portales oficiales, para buscar direcciones sin conexión.
+    portales = c.execute(f"""select street, number, address_levels[1].value, round((bbox.xmin + bbox.xmax) / 2, 5), round((bbox.ymin + bbox.ymax) / 2, 5)
+        from read_parquet('s3://overturemaps-us-west-2/release/{version}/theme=addresses/type=address/*')
+        where bbox.xmin between 2.0 and 2.3 and bbox.ymin between 41.3 and 41.5 and street is not null
+        and list_contains(?, address_levels[1].value) order by street, number, id""", [list(MUNICIPIOS.values())]).fetchall()
+    if len(portales) < 200_000:
+        raise SystemExit(f"Portales incompletos: {len(portales)}")
+    (DATOS / "portales.json").write_text(json.dumps(portales, ensure_ascii=False), encoding="utf-8")
     return version
 
 

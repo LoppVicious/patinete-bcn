@@ -31,3 +31,12 @@ test("el ritmo de los semáforos se mueve poco a poco, entre 3 y 30 s, y olvida 
   for (let i = 0; i < 2000; i++) m = sumarSemaforos(m, 0, 1);
   assert.equal(ritmoSemaforos(m), 3);
 });
+
+test("sabe cuándo se pone y sale el sol en Barcelona", async () => {
+  const { esDeNoche } = await import("../web/memoria.js");
+  // Horas oficiales, en UTC, con cinco minutos de margen.
+  for (const [dia, sale, pone] of [["2026-12-31", "07:17", "16:32"], ["2026-06-21", "04:18", "19:28"], ["2026-03-20", "05:59", "18:07"]]) {
+    const t = (h, min) => Date.parse(`${dia}T${h}:00Z`) + min * 60e3;
+    assert.deepEqual([esDeNoche(t(sale, -5)), esDeNoche(t(sale, 5)), esDeNoche(t(pone, -5)), esDeNoche(t(pone, 5))], [true, false, false, true], dia);
+  }
+});

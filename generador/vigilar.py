@@ -8,7 +8,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 
 
-def medidas(red, resumen, lugares):
+def medidas(red, resumen, lugares, portales):
     """Cifras que no deberían dar saltos de una semana a otra."""
     m = Counter()
     for u, v, ida, vuelta, pie, metros, *_ in red["aristas"]:
@@ -22,6 +22,7 @@ def medidas(red, resumen, lugares):
     for muni, c in resumen["municipios"].items():
         m[f"km en {muni}"] = c.get("si", 0)
     m["comercios"] = len(lugares["lugares"])
+    m["portales"] = sum(len(c[2]) for c in portales["calles"]) // 3
     return m
 
 
@@ -32,7 +33,7 @@ def saltos(antes, ahora):
 
 
 def main():
-    archivos = [f"web/datos/{n}.json" for n in ("red", "resumen", "lugares")]
+    archivos = [f"web/datos/{n}.json" for n in ("red", "resumen", "lugares", "portales")]
     antes = medidas(*(json.loads(subprocess.run(["git", "show", f"HEAD:{a}"], cwd=RAIZ, capture_output=True, check=True).stdout) for a in archivos))
     ahora = medidas(*(json.loads((RAIZ / a).read_text(encoding="utf-8")) for a in archivos))
     for k in antes:

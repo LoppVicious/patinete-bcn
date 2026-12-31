@@ -24,3 +24,12 @@ export function sumarSemaforos({ s, n }, segundos, semaforos) {
 }
 // Segundos por semáforo: se parte de 30 semáforos de 10 s para que pocas mediciones no lo muevan.
 export const ritmoSemaforos = ({ s, n }) => Math.min(30, Math.max(3, (10 * 30 + s) / (30 + n)));
+
+// ¿Se ha puesto el sol? Altura del sol en Barcelona, con un error de un par de minutos.
+export function esDeNoche(ahora = Date.now(), [lon, lat] = [2.17, 41.39]) {
+  const r = Math.PI / 180, d = (ahora - Date.UTC(2000, 0, 1, 12)) / DIA, g = (357.529 + .98560028 * d) * r;
+  const l = (280.459 + .98564736 * d + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * r, e = 23.439 * r;
+  const ascension = Math.atan2(Math.cos(e) * Math.sin(l), Math.cos(l)), declinacion = Math.asin(Math.sin(e) * Math.sin(l));
+  const horario = (280.46062 + 360.98564737 * d + lon) * r - ascension;
+  return Math.sin(lat * r) * Math.sin(declinacion) + Math.cos(lat * r) * Math.cos(declinacion) * Math.cos(horario) < Math.sin(-.833 * r);
+}

@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent.parent / "web"
-ARCHIVOS = ["index.html", "app.css", "app.js", "buscador.js", "estilo-mapa.js", "lugares.js", "memoria.js", "navegar.js", "orden.js", "ruta.js",
-            "seguir.js", "trabajador.js", "voz.js", "zona.js", "lib/maplibre-gl.js", "lib/maplibre-gl.css", "datos/red.json", "datos/lugares.json",
+ARCHIVOS = ["index.html", "app.css", "app.js", "buscador.js", "estilo-mapa.js", "lugares.js", "memoria.js", "navegar.js", "orden.js", "portales.js", "ruta.js",
+            "seguir.js", "trabajador.js", "voz.js", "zona.js", "lib/maplibre-gl.js", "lib/maplibre-gl.css", "datos/red.json", "datos/lugares.json", "datos/portales.json",
             "manifest.webmanifest", "iconos/180.png", "iconos/192.png", "iconos/512.png"]
 
 

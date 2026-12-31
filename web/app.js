@@ -1,8 +1,9 @@
 import { buscar, direccionDe } from "./buscador.js";
-import { estiloMapa, guardarMapa, mapaGuardado } from "./estilo-mapa.js";
-import { diasRestantes, repartoVigente, ritmoSemaforos, sumarSemaforos } from "./memoria.js";
+import { estiloMapa, guardarMapa, mapaGuardado, vestirMapa } from "./estilo-mapa.js";
+import { llano } from "./lugares.js";
+import { diasRestantes, esDeNoche, repartoVigente, ritmoSemaforos, sumarSemaforos } from "./memoria.js";
 import { crearNavegacion } from "./navegar.js";
-import { MAX_PARADAS } from "./orden.js";
+import { MAX_PARADAS, alternativas } from "./orden.js";
 import { rumbo } from "./seguir.js";
 
 const $ = (id) => document.getElementById(id);
@@ -12,6 +13,7 @@ const REPOSITORIO = "https://github.com/LoppVicious/patinete-bcn";
 let salida = null, paradas = []; // { nombre, punto: [lon, lat] }; las paradas, en el orden en que se harán
 let manual = false; // el orden lo ha puesto el usuario arrastrando; si no, se busca el más rápido
 let marcas = [], peticion = 0, etapasListas = null;
+let estilo = "recomendada", planes = {}, ahorroPlan; // qué ruta se prefiere y las calculadas para esta lista, por estilo
 const rapidez = new URLSearchParams(location.search).get("simular");
 const simulador = rapidez === null ? null : (await import("./simulador.js")).simular(Number(rapidez) || 1);
 
@@ -22,8 +24,32 @@ const duracion = (s) => {
 const metros = (m) => m < 1000 ? `${m < 20 ? Math.round(m) : Math.round(m / 10) * 10} m`
   : `${(m / 1000).toLocaleString("es", { maximumFractionDigits: 1 })} km`;
 
+// --- Modo noche ---
+// En automático va con la puesta de sol y no con el móvil: un mapa oscuro no se lee al sol.
+let modoNoche = "auto", noche = null;
+try { modoNoche = localStorage.getItem("noche") ?? "auto"; } catch { /* sin almacenamiento */ }
+function vestir() {
+  const toca = modoNoche === "si" || (modoNoche === "auto" && esDeNoche());
+  for (const b of $("noche").querySelectorAll("button")) b.setAttribute("aria-pressed", b.value === modoNoche);
+  if (toca === noche) return;
+  noche = toca;
+  document.documentElement.classList.toggle("noche", noche);
+  document.querySelector("meta[name=theme-color]").content = noche ? "#1b2230" : "#f5f5f3";
+  cargado?.then(() => vestirMapa(mapa, noche));
+}
+let cargado;
+vestir();
+setInterval(vestir, 60000);
+document.addEventListener("visibilitychange", vestir);
+$("noche").onclick = ({ target }) => {
+  if (!target.value) return;
+  modoNoche = target.value;
+  try { localStorage.setItem("noche", modoNoche); } catch { /* sin almacenamiento */ }
+  vestir();
+};
+
 const mapa = new maplibregl.Map({
-  container: "mapa", style: await estiloMapa(), center: [2.166, 41.395], zoom: 12.6, minZoom: 10, pitchWithRotate: false, touchPitch: false,
+  container: "mapa", style: await estiloMapa(noche), center: [2.166, 41.395], zoom: 12.6, minZoom: 10, pitchWithRotate: false, touchPitch: false,
   attributionControl: false,
 });
 mapa.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Ajuntament de Barcelona · AMB · Overture Maps · CartoCiudad y alturas (IGN) · Photon" }), "bottom-left");
@@ -41,13 +67,16 @@ setTimeout(plegarCreditos, 5000);
 const medir = () => document.documentElement.style.setProperty("--hoja", $("hoja").hidden ? "env(safe-area-inset-bottom)" : `${$("hoja").offsetHeight}px`);
 new ResizeObserver(medir).observe($("hoja"));
 const vacio = { type: "FeatureCollection", features: [] };
-const cargado = new Promise((ok) => mapa.once("load", () => {
+cargado = new Promise((ok) => mapa.once("load", () => {
   mapa.addSource("ruta", { type: "geojson", data: vacio });
   // Por debajo de los nombres de las calles, para que se sigan leyendo.
   const nombres = mapa.getStyle().layers.find((l) => l.type === "symbol" && /name/.test(l.id) && !/^water/.test(l.id))?.id;
   const capa = (id, filtro, paint) => mapa.addLayer({ id, type: "line", source: "ruta", filter: filtro, layout: { "line-cap": "round", "line-join": "round" },
     paint: { ...paint, "line-opacity": ["case", ["get", "luego"], 0.3, 1] } }, nombres);
   const grueso = (a, b) => ["interpolate", ["linear"], ["zoom"], 12, a, 17, b];
+  // Las otras rutas para elegir, en gris y debajo de la elegida.
+  mapa.addSource("otras", { type: "geojson", data: vacio });
+  mapa.addLayer({ id: "otras", type: "line", source: "otras", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#8494ab", "line-width": grueso(5, 10) } }, nombres);
   capa("borde", ["!", ["get", "pie"]], { "line-color": "#0d47b5", "line-width": grueso(7, 13) });
   capa("rodar", ["!", ["get", "pie"]], { "line-color": "#2f7bff", "line-width": grueso(5, 10) });
   capa("andar", ["get", "pie"], { "line-color": "#e06c00", "line-width": grueso(5, 8), "line-dasharray": [0, 1.6] });
@@ -75,7 +104,14 @@ trabajador.onmessage = ({ data }) => {
     if (data.etapa) nuevaEtapa.bien(data.etapa); else nuevaEtapa.mal(new Error(data.error));
     nuevaEtapa = null;
   } else if (data.error) { sinRuta(); decir(data.error, true); }
-  else if (data.plan) pintar(data.plan);
+  else if (data.plan) {
+    planes = { [estilo]: data.plan.etapas };
+    ahorroPlan = data.plan.ahorro;
+    pintar(data.plan);
+  } else if (data.otras) {
+    Object.assign(planes, data.otras);
+    if (etapasListas) listarOpciones(); // si no, lo hará al pintarse
+  }
   else if (!manual && data.total > 3 && data.hechos < data.total) decir(`Buscando el mejor orden… ${data.hechos} de ${data.total}`);
 };
 
@@ -84,10 +120,35 @@ let nuevaEtapa = null;
 const pedirEtapa = (desde, hasta) => new Promise((bien, mal) => {
   nuevaEtapa?.mal(new Error("Se ha pedido otra ruta."));
   nuevaEtapa = { bien, mal, id: ++peticion };
-  trabajador.postMessage({ id: peticion, desde, hasta });
+  trabajador.postMessage({ id: peticion, desde, hasta, estilo });
 });
 const dibujar = (tramos) => mapa.getSource("ruta").setData({ type: "FeatureCollection", features: tramos.map((t) => ({
   type: "Feature", properties: { pie: t.pie, luego: Boolean(t.luego) }, geometry: { type: "LineString", coordinates: t.linea } })) });
+
+const dibujarOtras = (opciones) => mapa.getSource("otras").setData({ type: "FeatureCollection", features: opciones.flatMap((o) => o.etapas.flatMap((e) => e.tramos.map((t) => ({
+  type: "Feature", properties: { estilo: o.estilo }, geometry: { type: "LineString", coordinates: t.linea } })))) });
+
+// --- Rutas para elegir ---
+const ESTILO = { recomendada: "Recomendada", rapida: "Más rápida", llana: "Menos cuestas", sinpie: "Menos a pie" };
+function listarOpciones() {
+  const opciones = planes.recomendada && Object.keys(planes).length > 1 ? alternativas(planes, estilo) : [];
+  $("opciones").hidden = opciones.length < 2;
+  if (!navegacion.activa) dibujarOtras(opciones.filter((o) => o.estilo !== estilo));
+  $("opciones").replaceChildren(...opciones.map((o) => {
+    const b = crear("button", { type: "button", textContent: ESTILO[o.estilo] });
+    const extra = { llana: `↑ ${Math.round(o.subida)} m`, sinpie: `${metros(o.pie)} a pie` }[o.estilo];
+    b.append(crear("small", { textContent: [duracion(o.segundos), extra].filter(Boolean).join(" · ") }));
+    b.setAttribute("aria-pressed", o.estilo === estilo);
+    b.onclick = () => preferir(o.estilo);
+    return b;
+  }));
+}
+// Se cambia de ruta sin volver a calcular: mismas paradas y mismo orden. La elección vale para lo que se calcule después.
+function preferir(cual) {
+  if (cual === estilo || !planes[cual] || !etapasListas) return;
+  estilo = cual;
+  pintar({ etapas: planes[cual], ahorro: ahorroPlan });
+}
 
 // Los datos se renuevan cada semana: si son de hace mucho, algo ha fallado o hace tiempo que no hay conexión.
 function fechar(fecha) {
@@ -105,7 +166,8 @@ function decir(texto, error = false) {
 function avisar(texto) { decir(texto); callar = setTimeout(decir, 4000, ""); }
 
 function sinRuta() {
-  cargado.then(() => mapa.getSource("ruta").setData(vacio));
+  cargado.then(() => { mapa.getSource("ruta").setData(vacio); dibujarOtras([]); });
+  $("opciones").hidden = true;
   $("hoja").classList.remove("pendiente");
   $("recorrido").hidden = $("iniciar").hidden = true;
   etapasListas = null;
@@ -266,6 +328,8 @@ $("mejorar").onclick = () => { manual = false; calcular(); };
 function calcular() {
   peticion++;
   if (paradas.length < 2) manual = false;
+  if (!paradas.length) estilo = "recomendada";
+  planes = {};
   $("mejorar").hidden = !manual;
   $("mejorar").textContent = "Usar el orden más rápido";
   nuevaEtapa = null;
@@ -275,7 +339,7 @@ function calcular() {
   $("iniciar").hidden = true;
   const lista = salida && paradas.length > 0;
   // Sin lugares, el mensaje solo sirve para que abandone el cálculo anterior.
-  trabajador.postMessage({ id: peticion, lugares: lista ? [salida, ...paradas] : null, volver: $("volver").checked, fijo: manual });
+  trabajador.postMessage({ id: peticion, lugares: lista ? [salida, ...paradas] : null, volver: $("volver").checked, fijo: manual, estilo });
   decir("");
   if (!lista) {
     sinRuta();
@@ -307,6 +371,8 @@ async function pintar({ etapas, ahorro }) {
   let reloj = 0;
   const datos = new Map(etapasListas.map((e, k) => [e.lugar, { s: reloj += e.segundos, numero: k + 1 }]));
   paradas = etapasListas.filter((e) => e.lugar).map((e) => e.lugar);
+  // Las paradas quedan en el orden de la ruta: las demás rutas, que van por el mismo, se renumeran igual.
+  for (const l of Object.values(planes)) l.forEach((e, k) => { e.hasta = etapas[k].hasta && k + 1; });
   guardar();
   listar(datos);
   $("tiempo").textContent = duracion(reloj);
@@ -324,6 +390,7 @@ async function pintar({ etapas, ahorro }) {
   $("aviso").textContent = avisos.join(" ");
   if (semaforos.n >= 20) notas.push(`Semáforos: ${Math.round(ritmoSemaforos(semaforos))} s de media según tus trayectos.`);
   $("notas").textContent = notas.join(" ");
+  listarOpciones();
 
   $("pasos").replaceChildren(...etapasListas.flatMap((e, n) => {
     const titulo = crear("li");
@@ -395,36 +462,62 @@ function opcion(l, alElegir) {
   return li;
 }
 
-// --- Casa ---
-// Se guarda solo en este dispositivo: la web es pública y la dirección no debe estar en ella.
-let casa = null, anotando = null; // anotando: se está escribiendo la dirección de casa en el campo activo
+// --- Casa y favoritos ---
+// Se guardan solo en este dispositivo: la web es pública y las direcciones no deben estar en ella.
+// anotando: se está escribiendo la dirección de casa o de un favorito en el campo activo; con `lugar`, ya solo falta su nombre.
+let casa = null, favoritos = [], anotando = null;
+const MAX_FAVORITOS = 20;
+try { const l = JSON.parse(localStorage.getItem("favoritos")); if (Array.isArray(l)) favoritos = l.filter((f) => Array.isArray(f?.punto)); } catch { /* sin almacenamiento */ }
 try { const c = JSON.parse(localStorage.getItem("casa")); if (Array.isArray(c?.punto)) casa = c; } catch { /* sin almacenamiento */ }
 function filaCasa(campo) {
-  if (!casa) return opcion({ nombre: "Añadir casa", detalle: "Se guarda solo en este dispositivo" }, () => anotarCasa(campo));
+  if (!casa) return opcion({ nombre: "Añadir casa", detalle: "Se guarda solo en este dispositivo" }, () => anotar(campo));
   const li = opcion(casa, () => { cerrar(); elegir(campo, { nombre: casa.nombre, punto: casa.punto }); });
   const otra = crear("button", { type: "button", className: "cambiar", textContent: "Cambiar" });
   otra.setAttribute("aria-label", "Cambiar la dirección de casa");
-  otra.onclick = () => anotarCasa(campo);
+  otra.onclick = () => anotar(campo);
   li.className = "casa";
   li.append(otra);
   return li;
 }
-function ofrecerCasa(campo) {
-  $("sugerencias").replaceChildren(filaCasa(campo));
+function filaFavorito(campo, f) {
+  const li = opcion(f, () => { cerrar(); elegir(campo, { nombre: f.nombre, punto: f.punto }); });
+  const borrar = crear("button", { type: "button", className: "borrar", textContent: "×" });
+  borrar.setAttribute("aria-label", `Quitar ${f.nombre} de favoritos`);
+  borrar.onclick = () => { guardarFavoritos(favoritos.filter((x) => x !== f)); li.remove(); };
+  li.className = "casa";
+  li.append(borrar);
+  return li;
+}
+function ofrecerSitios(campo) {
+  $("sugerencias").replaceChildren(filaCasa(campo), ...favoritos.map((f) => filaFavorito(campo, f)),
+    ...(favoritos.length < MAX_FAVORITOS ? [opcion({ nombre: "Añadir favorito", detalle: "Almacén, trabajo, un cliente habitual…" }, () => anotar(campo, true))] : []));
   $("sugerencias").hidden = false;
 }
-function anotarCasa(campo) {
+function guardarFavoritos(l) {
+  favoritos = l;
+  try { localStorage.setItem("favoritos", JSON.stringify(l)); return true; } catch { avisar("No se ha podido guardar: se perderá al cerrar."); return false; }
+}
+// Segundo paso de un favorito: con la dirección ya elegida, cómo se llama.
+function nombrar(campo) {
+  const { lugar } = anotando, nombre = campo.value.trim();
+  resultados(opcion({ nombre: `Guardar como «${nombre || lugar.nombre}»`, detalle: nombre ? lugar.nombre : "O escribe antes un nombre corto" }, () => {
+    if (guardarFavoritos([...favoritos, { nombre: nombre || lugar.nombre, detalle: nombre ? lugar.nombre : "", punto: lugar.punto }])) avisar("Favorito guardado en este dispositivo.");
+    cerrar();
+    ofrecerSitios(campo);
+  }));
+}
+function anotar(campo, favorito = false) {
   activo = campo;
-  anotando = { placeholder: campo.placeholder };
+  anotando = { placeholder: campo.placeholder, favorito };
   campo.value = "";
-  campo.placeholder = "Dirección de tu casa";
+  campo.placeholder = favorito ? "Dirección del favorito" : "Dirección de tu casa";
   campo.focus();
   nota("Escribe calle, número y municipio, y elígela.");
 }
 function guardarCasa(campo, l) {
   casa = { nombre: "Casa", detalle: l.nombre, punto: l.punto };
   try { localStorage.setItem("casa", JSON.stringify(casa)); avisar("Casa guardada en este dispositivo."); } catch { avisar("No se ha podido guardar: se perderá al cerrar."); }
-  ofrecerCasa(campo);
+  ofrecerSitios(campo);
 }
 
 async function sugerir(campo) {
@@ -435,18 +528,29 @@ async function sugerir(campo) {
   const { signal } = corte;
   if (!anotando && texto.toLowerCase() === "casa") return resultados(filaCasa(campo));
   nota("Buscando…");
+  // Lo guardado por el usuario va delante y sale aunque falle la búsqueda.
+  const propios = anotando ? [] : [casa, ...favoritos].filter((f) => f && llano(f.nombre).startsWith(llano(texto)))
+    .map((f) => f === casa ? filaCasa(campo) : filaFavorito(campo, f));
   try {
     // Se ordena desde la última parada, que es donde estarás; si no hay, desde la salida o lo que se ve en el mapa.
     const desde = campo === $("origen") ? null : (paradas.at(-1) ?? salida)?.punto;
     const lista = await buscar(texto, signal, desde ?? mapa.getCenter().toArray(), !!desde);
-    if (!lista.length) return nota("Sin resultados. Prueba con otro nombre, o con calle, número y municipio.");
-    resultados(...lista.map((l) => opcion(l, () => {
+    if (!lista.length && !propios.length) return nota("Sin resultados. Prueba con otro nombre, o con calle, número y municipio.");
+    resultados(...propios, ...lista.map((l) => opcion(l, () => {
+      if (anotando?.favorito) {
+        anotando.lugar = l;
+        campo.value = "";
+        campo.placeholder = "Ponle un nombre";
+        campo.focus();
+        return nombrar(campo);
+      }
       const usar = anotando ? guardarCasa : elegir;
       cerrar();
       usar(campo, l);
     })));
   } catch (e) {
-    if (!signal.aborted) nota(e.message);
+    if (signal.aborted) return;
+    if (propios.length) resultados(...propios); else nota(e.message);
   }
 }
 function elegir(campo, l) {
@@ -456,12 +560,13 @@ function elegir(campo, l) {
 }
 function preparar(campo, elegir, dejar = () => {}) {
   elecciones.set(campo, { elegir, dejar });
-  campo.onfocus = () => { if (activo !== campo) cerrar(); activo = campo; campo.select(); if (!anotando) ofrecerCasa(campo); };
+  campo.onfocus = () => { if (activo !== campo) cerrar(); activo = campo; campo.select(); if (!anotando) ofrecerSitios(campo); };
   campo.oninput = () => {
     clearTimeout(espera);
     espera = null;
     corte?.abort();
     activo = campo;
+    if (anotando?.lugar) return nombrar(campo);
     if (!$("viaje").classList.contains("buscando")) $("sugerencias").hidden = true;
     if (campo.value.trim().length >= 3) espera = setTimeout(sugerir, 450, campo);
     else { $("sugerencias").hidden = true; $("viaje").classList.remove("buscando"); }
@@ -533,6 +638,7 @@ $("iniciar").onclick = () => {
   globo?.remove();
   cerrarTramo();
   cerrarEvitados();
+  dibujarOtras([]);
   navegacion.empezar(etapasListas);
 };
 $("desviar").hidden = !simulador;
@@ -542,7 +648,7 @@ $("desviar").onclick = () => simulador.desviar();
 // sin paradas y a las 12 horas del último cambio.
 let guardado = ""; // sin la hora: volver a abrir la app o recalcular no alarga el plazo
 function guardar() {
-  const reparto = { salida, paradas, volver: $("volver").checked, manual }, texto = paradas.length ? JSON.stringify(reparto) : "";
+  const reparto = { salida, paradas, volver: $("volver").checked, manual, estilo }, texto = paradas.length ? JSON.stringify(reparto) : "";
   if (texto === guardado) return;
   guardado = texto;
   try {
@@ -562,8 +668,9 @@ function recuperar() {
     if (!r) return localStorage.removeItem("reparto");
     paradas = r.paradas;
     manual = Boolean(r.manual);
+    if (r.estilo in ESTILO) estilo = r.estilo;
     $("volver").checked = r.volver;
-    guardado = JSON.stringify({ salida: r.salida, paradas, volver: $("volver").checked, manual });
+    guardado = JSON.stringify({ salida: r.salida, paradas, volver: $("volver").checked, manual, estilo });
     salirDe(r.salida);
     bautizarPendientes();
   } catch { /* nada que recuperar */ }
@@ -716,7 +823,9 @@ mapa.on("click", (e) => {
   document.activeElement?.blur();
   const { x, y } = e.point;
   const [marca] = mapa.getLayer("marcados") ? mapa.queryRenderedFeatures([[x - 12, y - 12], [x + 12, y + 12]], { layers: ["marcados"] }) : [];
-  if (marca && !elegido) elegirTramo(marcados.find((m) => m.clave === marca.properties.clave));
+  if (marca && !elegido) return elegirTramo(marcados.find((m) => m.clave === marca.properties.clave));
+  const [otra] = !navegacion.activa && mapa.getLayer("otras") ? mapa.queryRenderedFeatures([[x - 10, y - 10], [x + 10, y + 10]], { layers: ["otras"] }) : [];
+  if (otra) preferir(otra.properties.estilo);
 });
 
 // Mantener pulsado el mapa (o clic derecho) para elegir un punto.

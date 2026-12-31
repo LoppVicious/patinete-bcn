@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 
 import geo
+import portales
 from descargar import MUNICIPIOS
 from fuentes import etiquetas_censo, etiquetas_overture
 from generar import DATOS, SALIDA, dentro_de
@@ -250,6 +251,7 @@ def main():
     dato = {"tipos": list(tipos), "municipios": munis, "lugares": filas}
     (SALIDA / "lugares.json").write_text(json.dumps(dato, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(len(filas), "lugares,", len(tipos), "tipos")
+    portales.escribir(DATOS / "portales.json", SALIDA / "portales.json", calles, MUNICIPIOS, palabras, bonito)
 
 
 if __name__ == "__main__":

@@ -68,3 +68,20 @@ export async function planificar(red, lugares, volver, tiempos, avanzar, fijo = 
   });
   return { etapas, ahorro };
 }
+
+// Rutas entre las que elegir: { estilo, etapas, segundos, subida, pie }. `planes`: { estilo: etapas }. La recomendada y las que de verdad
+// ganan algo en lo suyo; dos iguales no salen dos veces. La que está en uso, `actual`, sale siempre.
+export function alternativas(planes, actual) {
+  const suma = (l, c) => l.reduce((n, e) => n + e[c], 0);
+  const medir = ([estilo, etapas]) => ({ estilo, etapas, segundos: suma(etapas, "segundos"), subida: suma(etapas, "subida"), pie: suma(etapas, "metrosPie") });
+  const todas = Object.entries(planes).map(medir), base = todas.find((x) => x.estilo === "recomendada");
+  const mejora = { rapida: (x) => base.segundos - x.segundos >= Math.max(30, .02 * base.segundos), llana: (x) => base.subida - x.subida >= Math.max(8, .15 * base.subida),
+    sinpie: (x) => base.pie - x.pie >= Math.max(20, .15 * base.pie) };
+  const iguales = (a, b) => Math.abs(a.segundos - b.segundos) < 5 && Math.abs(a.subida - b.subida) < 1 && Math.abs(a.pie - b.pie) < 5;
+  const res = [];
+  for (const x of [base, ...["rapida", "llana", "sinpie"].map((e) => todas.find((y) => y.estilo === e))]) {
+    if (!x) continue;
+    if (x.estilo === actual || x === base || (mejora[x.estilo](x) && !res.some((y) => iguales(x, y)))) res.push(x);
+  }
+  return res;
+}

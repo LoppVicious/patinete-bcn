@@ -1,6 +1,7 @@
 // Direcciones de Barcelona y alrededores: CartoCiudad (IGN) para portales y Photon (OSM) para otros lugares.
-// Los comercios van con la app (lugares.js).
+// Los comercios van con la app (lugares.js), y también los portales, para cuando no haya conexión (portales.js).
 import { Lugares, llano } from "./lugares.js";
+import { Portales } from "./portales.js";
 import { distancia } from "./seguir.js";
 
 const CAJA = "2.02,41.31,2.29,41.50";
@@ -70,6 +71,14 @@ function cargar() {
     .then((d) => new Lugares(d, (ine) => MUNICIPIOS.find((m) => m.ine === ine).nombre)).catch(() => { comercios = null; });
   return comercios;
 }
+// Lo mismo con los portales, que solo hacen falta si fallan los buscadores de fuera.
+let guardados;
+function cargarPortales() {
+  guardados ??= fetch("datos/portales.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then((d) => new Portales(d)).catch(() => { guardados = null; });
+  return guardados;
+}
+const sinConexion = () => globalThis.navigator?.onLine === false;
 const lejos = (m) => m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1).replace(".", ",")} km`;
 const VIA = /^(carrer|calle|c\/|avinguda|avenida|av\.?|avda\.?|passeig|paseo|pg\.?|placa|plaza|pl\.?|ronda|rambla|travessera|gran via|via|cami|camino|passatge|pasaje) /;
 
@@ -89,7 +98,7 @@ export async function buscar(texto, señal, cerca = [2.17, 41.3873], medir = fal
   if (cadena.length >= 3) return mostrar([...cadena, ...sitios.filter((s) => !cadena.includes(s))]);
   const esVia = /\d/.test(texto) || VIA.test(llano(texto));
   let direcciones = [];
-  try { direcciones = await buscarDirecciones(texto, señal); } catch (e) {
+  try { direcciones = await buscarDirecciones(texto, señal, cerca); } catch (e) {
     if (señal.aborted || !sitios.length) throw e;
   }
   // Si muchos sitios distintos se llaman igual, es que toman el nombre de un barrio o monumento, y ese va antes.
@@ -108,10 +117,20 @@ export async function buscar(texto, señal, cerca = [2.17, 41.3873], medir = fal
   return mostrar(esVia ? [...direcciones, ...sitios] : [...exactos, ...direcciones.slice(0, 2), ...otros.slice(0, 5), ...direcciones.slice(2), ...otros.slice(5)]).slice(0, 12);
 }
 
-async function buscarDirecciones(texto, señal) {
+async function buscarDirecciones(texto, señal, cerca) {
   const { calle, municipio } = separar(texto);
   const grupos = municipio ? [[municipio]] : [[BARCELONA], MUNICIPIOS.slice(1)];
+  const propias = async (g) => ((await cargarPortales())?.buscar(calle, g.map((m) => m.ine), cerca) ?? []).map((p) => ({
+    nombre: situar(p.nombre, MUNICIPIOS.find((m) => m.ine === p.ine)), detalle: p.aproximado ? "Número más próximo" : "", punto: p.punto }));
+  if (sinConexion()) return propias(municipio ? [municipio] : MUNICIPIOS);
   const res = await Promise.allSettled([lugares(texto, municipio, señal), ...grupos.map((g) => portales(calle, g, señal))]);
+  señal.throwIfAborted();
+  // Donde CartoCiudad no conteste, los portales guardados.
+  if (res.slice(1).some((r) => r.status === "rejected")) await Promise.all(grupos.map(async (g, i) => {
+    if (res[i + 1].status !== "rejected") return;
+    const l = await propias(g);
+    if (l.length) res[i + 1] = { status: "fulfilled", value: l };
+  }));
   señal.throwIfAborted();
   if (res.some((r) => r.status === "rejected") && !res.some((r) => r.value?.length)) {
     throw new Error("El buscador no responde bien. Prueba con calle, número y municipio, o toca el punto en el mapa.");
@@ -131,8 +150,13 @@ const abreviar = (calle) => {
   return via ? calle.replace(via, corta).replace(/^(\S+) (?:(?:de |del |d['’])?(?:la |les |los |las |els |el |l['’])?)(?=\S)/i, "$1 ") : calle;
 };
 
-// Calle y número más próximos a un punto del mapa; null si no hay ninguno cerca o no hay conexión.
+// Calle y número más próximos a un punto del mapa; null si no hay ninguno cerca.
 export async function direccionDe([lon, lat]) {
+  const guardada = async () => {
+    const p = (await cargarPortales())?.cerca([lon, lat]);
+    return p ? situar(`${abreviar(p.calle)} ${p.numero}`, MUNICIPIOS.find((m) => m.ine === p.ine)) : null;
+  };
+  if (sinConexion()) return guardada();
   const [portal, cercanos] = (await Promise.allSettled([
     pedir(`https://www.cartociudad.es/geocoder/api/geocoder/reverseGeocode?lon=${lon}&lat=${lat}`),
     pedir(`https://photon.komoot.io/reverse?lon=${lon}&lat=${lat}&limit=5&layer=house`),
@@ -151,5 +175,5 @@ export async function direccionDe([lon, lat]) {
     const m = distancia([lon, lat], c.punto);
     if (m <= 150) return situar(`${abreviar(c.calle)} ${c.numero}`, c.muni ?? BARCELONA);
   }
-  return null;
+  return guardada();
 }

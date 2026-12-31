@@ -32,11 +32,13 @@
 </div>
 <section id="hoja" aria-label="Ruta" hidden>
   <button type="button" id="asa" aria-expanded="false" aria-controls="detalle"><i></i><span id="cifras"><strong id="tiempo"></strong><span id="distancia"></span></span></button>
+  <div id="opciones" role="group" aria-label="Rutas para elegir" hidden></div>
   <p id="pie"></p>
   <p id="aviso"></p>
   <button type="button" id="iniciar" hidden>Iniciar</button>
   <div id="detalle" hidden>
     <label id="vuelta">Volver a la salida al terminar<input id="volver" type="checkbox"></label>
+    <div id="noche" role="group" aria-label="Modo noche"><span>Modo noche</span><div><button type="button" value="auto">Auto</button><button type="button" value="si">Sí</button><button type="button" value="no">No</button></div></div>
     <p id="notas"></p>
     <p id="fecha-mapa"></p>
     <button type="button" id="guardar-mapa" hidden></button>

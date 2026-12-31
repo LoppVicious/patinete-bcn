@@ -8,9 +8,12 @@ export const AJUSTES = {
   bajarse: 20, giro: 3, mediaVuelta: 10, // s
   subida: 4,              // s que «cuesta» cada metro subido al elegir camino, por la batería; no se suman al tiempo
   motor: 500, masa: 110, rodadura: .015, // W en la rueda y kg en total: lo que frena una cuesta fuerte
+  peaje: 0,               // s que «cuesta» además cada metro a pie al elegir camino; tampoco se suman al tiempo
   semaforo: 10,           // s de espera en cada semáforo
   lejos: 300,             // m: más allá, el punto se considera fuera de la red
 };
+// Qué se prefiere al elegir camino. La recomendada mira el tiempo y, un poco, la batería.
+export const ESTILOS = { recomendada: { subida: 4, peaje: 0 }, rapida: { subida: 0, peaje: 0 }, llana: { subida: 20, peaje: 1.5 }, sinpie: { subida: 4, peaje: 3 } };
 const SIN_LIMITE = 20; // km/h en las calles que solo abre el usuario: no consta su límite, como en correcciones.py
 const LON0 = 2.15, LAT0 = 41.4, KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KY = 111132;
 const aXY = ([lon, lat]) => [(lon - LON0) * KX, (lat - LAT0) * KY];
@@ -101,6 +104,7 @@ export class Red {
     this.k.semaforo = segundos;
     for (let d = 0; d < 2 * this.aristas.length; d++) this.seg[d] = this.#segundos(d);
   }
+  cambiarEstilo(nombre) { Object.assign(this.k, ESTILOS[nombre]); }
   #unir(a) {
     const i = this.aristas.push(a) - 1;
     for (const [d, de, a_, v, sube = 0] of [[2 * i, a.u, a.v, a.ida, a.sube], [2 * i + 1, a.v, a.u, a.vuelta, a.baja]]) {
@@ -278,8 +282,8 @@ export class Red {
   // Un intento con hasta `max` metros a pie en los extremos; null en los destinos sin camino.
   // `visto`: { mejor, nodos } de un intento anterior que recorrió todo lo alcanzable sin encontrarlos.
   #buscar(O, destinos, max, visto) {
-    // `c` es lo que cuesta el camino (segundos más la batería de las subidas) y `alto`, los metros subidos.
-    const { piePorSegundo: vp, pieMax, bajarse, subida } = this.k;
+    // `c` es lo que cuesta el camino (segundos más la batería de las subidas y el peaje de andar); `alto`, los metros subidos, y `s`, solo los segundos.
+    const { piePorSegundo: vp, pieMax, bajarse, subida, peaje } = this.k, porMetro = 1 / vp + peaje;
     const ini = this.#andando(O, max), fines = destinos.map((D) => this.#andando(D, max));
     // Sin calles por las que circular al alcance de la salida o la llegada, no hace falta buscar.
     const directo = destinos.map((D) => ini.has(D));
@@ -296,19 +300,19 @@ export class Red {
     // Con un solo destino se busca hacia él; con varios, en todas direcciones.
     const meta = destinos.length === 1 ? this.xy[destinos[0]] : null;
     const h = (n) => meta ? dist(this.xy[n], meta) / (25 / 3.6) : 0;
-    const terminar = (e, k, c) => { if (!res[k]) cola.meter({ t: "fin", c, f: c, n: e?.n ?? O, p: e, k, alto: e?.alto ?? 0 }); };
-    const rodar = (e, d, c) => {
-      c += this.seg[d] + subida * this.sube[d];
-      if (c < mejor[d]) { const n = this.fin[d]; mejor[d] = c; cola.meter({ t: "rueda", c, f: c + h(n), n, d, p: e, alto: e.alto + this.sube[d] }); }
+    const terminar = (e, k, m) => { if (!res[k]) { const c = (e?.c ?? 0) + m * porMetro; cola.meter({ t: "fin", c, f: c, n: e?.n ?? O, p: e, k, alto: e?.alto ?? 0, s: (e?.s ?? 0) + m / vp }); } };
+    const rodar = (e, d, giro) => {
+      const s = giro + this.seg[d], c = e.c + s + subida * this.sube[d];
+      if (c < mejor[d]) { const n = this.fin[d]; mejor[d] = c; cola.meter({ t: "rueda", c, f: c + h(n), n, d, p: e, alto: e.alto + this.sube[d], s: e.s + s }); }
     };
-    const andar = (e, n, c, m, d) => {
+    const andar = (e, n, c, m, d, s) => {
       const lista = pies.get(n) ?? [];
       if (lista.some((l) => l.c <= c && l.m <= m)) return;
       pies.set(n, [...lista.filter((l) => l.c < c || l.m < m), { c, m }]);
-      cola.meter({ t: "pie", c, f: c + h(n), n, m, d, p: e, alto: e.alto + (d < 0 ? 0 : this.sube[d]) });
+      cola.meter({ t: "pie", c, f: c + h(n), n, m, d, p: e, alto: e.alto + (d < 0 ? 0 : this.sube[d]), s: e.s + s });
     };
-    for (const [n, { m }] of ini) cola.meter({ t: "inicio", c: m / vp, f: m / vp + h(n), n, alto: 0 });
-    destinos.forEach((D, k) => { if (directo[k]) terminar(null, k, ini.get(D).m / vp); });
+    for (const [n, { m }] of ini) cola.meter({ t: "inicio", c: m * porMetro, f: m * porMetro + h(n), n, alto: 0, s: m / vp });
+    destinos.forEach((D, k) => { if (directo[k]) terminar(null, k, ini.get(D).m); });
     while (cola.a.length) {
       const e = cola.sacar();
       if (e.t === "fin") {
@@ -319,15 +323,15 @@ export class Red {
       }
       if (e.t === "rueda") {
         if (e.c > mejor[e.d]) continue;
-        for (const [k, m] of llegadas.get(e.n) ?? []) terminar(e, k, e.c + m / vp);
-        for (const d of this.rueda[e.n]) rodar(e, d, e.c + this.#maniobra(e, d));
-        andar(e, e.n, e.c + bajarse, 0, -1);
+        for (const [k, m] of llegadas.get(e.n) ?? []) terminar(e, k, m);
+        for (const d of this.rueda[e.n]) rodar(e, d, this.#maniobra(e, d));
+        andar(e, e.n, e.c + bajarse, 0, -1, bajarse);
       } else {
         // Bajarse y subirse sin andar no sirve para esquivar un giro prohibido.
-        if (e.m !== 0) for (const d of this.rueda[e.n]) rodar(e, d, e.c);
+        if (e.m !== 0) for (const d of this.rueda[e.n]) rodar(e, d, 0);
         if (e.t === "pie") for (const d of this.anda[e.n]) {
           const m = this.largo[d], n = this.fin[d];
-          if (e.m + m <= pieMax && !this.#esPunto(n) && !this.aristas[d >> 1].cortada) andar(e, n, e.c + m / vp + subida * this.sube[d], e.m + m, d); // empujar cuesta arriba tampoco sale gratis
+          if (e.m + m <= pieMax && !this.#esPunto(n) && !this.aristas[d >> 1].cortada) andar(e, n, e.c + m * porMetro + subida * this.sube[d], e.m + m, d, m / vp); // empujar cuesta arriba tampoco sale gratis
         }
       }
     }
@@ -396,11 +400,11 @@ export class Red {
   // Segundos desde un origen a cada destino; Infinity si no hay ruta. Coincide con calcular().
   segundos(origen, destinos) { return this.costes(origen, destinos).map((x) => x.s); }
 
-  // Lo mismo con { s: segundos, c: coste, alto: metros subidos }: el coste añade la batería de las subidas y sirve para elegir el orden.
+  // Lo mismo con { s: segundos, c: coste, alto: metros subidos }: el coste añade lo que penaliza el estilo y sirve para elegir el orden.
   costes(origen, destinos) {
     const { ids: [O, ...D], deshacer } = this.#insertar([origen, ...destinos].map(aXY));
     try {
-      return this.#caminos(O, D).map((r) => r ? { s: r.e.c - this.k.subida * r.e.alto, c: r.e.c, alto: r.e.alto } : { s: Infinity, c: Infinity, alto: 0 });
+      return this.#caminos(O, D).map((r) => r ? { s: r.e.s, c: r.e.c, alto: r.e.alto } : { s: Infinity, c: Infinity, alto: 0 });
     } finally {
       deshacer();
     }
@@ -453,7 +457,7 @@ export class Red {
     if (!tramos.length) tramos.push({ pie: true, nombre: "", tipo: "pie", v: 0, m: 0, s: 0, semaforos: 0, linea: [0, 1].map(() => aLonLat(this.xy[D])), cruces: [], osm: [] });
     const suma = (l, c) => l.reduce((n, t) => n + t[c], 0), aPie = tramos.filter((t) => t.pie);
     return {
-      tramos, metros: suma(tramos, "m"), segundos: e.c - this.k.subida * e.alto, subida: e.alto, metrosPie: suma(aPie, "m"),
+      tramos, metros: suma(tramos, "m"), segundos: e.s, subida: e.alto, metrosPie: suma(aPie, "m"),
       piePrincipio: tramos[0]?.pie ? tramos[0].m : 0,
       pieFinal: tramos.length > 1 && tramos.at(-1).pie ? tramos.at(-1).m : 0,
       sentidos: pasos.map(([d, pie]) => ({ via: this.aristas[d >> 1].via, pie, v: this.velocidad(d), pts: this.puntos(d).map(aLonLat) })),

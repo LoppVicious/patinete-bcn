@@ -1,30 +1,33 @@
 // Mapa base de OpenFreeMap aclarado: calles en gris suave, parques y agua, y sin locales ni escudos de carretera.
 import "./zona.js";
 const BASE = "https://tiles.openfreemap.org/styles/bright";
-const TIERRA = "#f5f5f3", CALLE = "#dde3e9", PRINCIPAL = "#cbd5df", RAPIDA = "#b3c1d1";
-const COLOR = [ // primera coincidencia con el id de la capa
+const paleta = (TIERRA, CALLE, PRINCIPAL, RAPIDA, agua, verde, arena, hospital, edificio, plaza, sendero, tren, textos) => ({ TIERRA, textos, COLOR: [ // primera coincidencia con el id de la capa
   [/^background$|pier/, TIERRA],
-  [/^water/, "#a5dcee"],
-  [/park|wood|grass|cemetery/, "#cdebd3"],
-  [/sand/, "#f7eed3"],
-  [/hospital/, "#fbe6e4"],
-  [/^building/, "#ecedec"],
-  [/^highway-area/, "#eceff1"],
+  [/^water/, agua],
+  [/park|wood|grass|cemetery/, verde],
+  [/sand/, arena],
+  [/hospital/, hospital],
+  [/^building/, edificio],
+  [/^highway-area/, plaza],
   [/^(tunnel|highway|bridge)-(motorway|trunk)/, RAPIDA],
   [/^(tunnel|highway|bridge)-(link|primary|secondary|tertiary)/, PRINCIPAL],
   [/^(tunnel|highway|bridge)-(minor|service)/, CALLE],
-  [/^(tunnel|highway|bridge)-path$/, "#e3e6e8"],
-  [/railway|cablecar/, "#dcdfe2"],
-];
+  [/^(tunnel|highway|bridge)-path$/, sendero],
+  [/railway|cablecar/, tren],
+] });
+const DIA = paleta("#f5f5f3", "#dde3e9", "#cbd5df", "#b3c1d1", "#a5dcee", "#cdebd3", "#f7eed3", "#fbe6e4", "#ecedec", "#eceff1", "#e3e6e8", "#dcdfe2",
+  { agua: "#3f8ba3", sitio: "#3c4043", calle: "#5f6b7a", halo: "#ffffffe6" });
+const NOCHE = paleta("#1b2230", "#333d4d", "#465266", "#5a6880", "#0f2a3d", "#1d3330", "#2e2d2a", "#33272d", "#202837", "#262f3d", "#2b3443", "#323b4a",
+  { agua: "#6fa9c4", sitio: "#dfe4ea", calle: "#a9b4c2", halo: "#141a25e6" });
 const FUERA = /^landuse-(residential|suburb|commercial|industrial|school|railway)|casing|hatching|^boundary|^poi_r|shield|dash$|^road_oneway_opposite/;
 
-function aclarar(capa) {
+function aclarar(capa, { COLOR, textos }) {
   if (FUERA.test(capa.id)) return [];
   const paint = { ...capa.paint };
   if (capa.type === "symbol") {
     if (paint["text-color"]) {
-      Object.assign(paint, { "text-color": /^water/.test(capa.id) ? "#3f8ba3" : /^label/.test(capa.id) ? "#3c4043" : "#5f6b7a",
-        "text-halo-color": "#ffffffe6", "text-halo-width": 1.4, "text-halo-blur": 0 });
+      Object.assign(paint, { "text-color": /^water/.test(capa.id) ? textos.agua : /^label/.test(capa.id) ? textos.sitio : textos.calle,
+        "text-halo-color": textos.halo, "text-halo-width": 1.4, "text-halo-blur": 0 });
     }
     if (/^road_oneway/.test(capa.id)) paint["icon-opacity"] = 0.45;
   } else {
@@ -42,12 +45,22 @@ function aclarar(capa) {
 }
 
 // Sin conexión con el mapa base, un fondo liso: la ruta, las paradas y las indicaciones siguen funcionando.
-export async function estiloMapa() {
+let base = [{ id: "background", type: "background", paint: {} }]; // capas sin retocar, para cambiar entre día y noche
+export async function estiloMapa(noche) {
+  const colores = noche ? NOCHE : DIA;
   try {
     const estilo = await (await fetch(BASE, { signal: AbortSignal.timeout(6000) })).json();
-    return { ...estilo, layers: estilo.layers.flatMap(aclarar) };
+    base = estilo.layers;
+    return { ...estilo, layers: base.flatMap((c) => aclarar(c, colores)) };
   } catch {
-    return { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": TIERRA } }] };
+    return { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": colores.TIERRA } }] };
+  }
+}
+
+// Cambia los colores del mapa ya cargado, sin volver a bajarlo ni tocar la ruta.
+export function vestirMapa(mapa, noche) {
+  for (const capa of base) for (const { id, paint } of aclarar(capa, noche ? NOCHE : DIA)) {
+    if (mapa.getLayer(id)) for (const [k, v] of Object.entries(paint)) if (/color$/.test(k)) mapa.setPaintProperty(id, k, v);
   }
 }
 
