@@ -1,4 +1,4 @@
-self.VERSION = "b6f3a07ebfdf";
+self.VERSION = "b0de47ae3aec";
 self.ARCHIVOS = {
 "index.html": "8d06407abb75bdab5e293b728058ce96d5a1240740187b666e4c4c82a38e36c2",
 "app.css": "39fc75516e1b27ed36c298a7b29cec0df165202f2f72f4c56ad793425b5c0c9a",
@@ -17,7 +17,7 @@ self.ARCHIVOS = {
 "lib/maplibre-gl.js": "e9981d3455ab05bc493f11b7ec16148d4445335722dc1f48effb8abccf896db9",
 "lib/maplibre-gl.css": "ab1e70d59ec40465bae7e7030da2f3ccf28133fd502e62bd598eefbadfd7a732",
 "datos/red.json": "020f1ce4516848fb7c36327f0a5eb6f30ece76961b0ce3e94d9acb1af0bb4c29",
-"datos/lugares.json": "3d145cad6323be7e4cc44b80c4cf998c5aaa0d679d116722fbd1e09740eebf51",
+"datos/lugares.json": "8c5e42a236d4a60ebba32b554879af81eed7845fa86755ce2110059f3e83a24a",
 "manifest.webmanifest": "40be21a5ad1ac7e5adc0ce3fd6951b98776e7f99c7fbab8cba8cfe7672e197a6",
 "iconos/180.png": "7e5dc7f2c6ae0ab57eb2436ab09959b72fef6a2ac43c0fe53addc3da262870e0",
 "iconos/192.png": "e8f50eb03fa779d3aacca8d2619f3e0349bf1deb3900c9ed8d98199d2beade57",
