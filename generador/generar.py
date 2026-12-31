@@ -17,8 +17,8 @@ MINIMO_SENTIDO = 20
 # Un carril bici más corto (m) suele ser el cruce de otra calle: no se deduce su nombre por cercanía.
 MINIMO_NOMBRE = 30
 SEGUNDOS_SEMAFORO = 10
-# Calles revisadas con el usuario. En sus trozos dudosos no basta con que el AMB diga que son de 30: la primera no lo es
-# y las demás tienen su propio carril bici, así que la calzada no hace falta.
+# Calles revisadas con el usuario. En sus trozos dudosos no basta con que el AMB diga que son de 30: Fabra i Puig no lo es
+# y las demás tienen su propio carril bici, así que la calzada no hace falta (Valldaura, salvo de Bartrina a Rio de Janeiro).
 SIN_AMB = {
     "08019": {"Passeig de Fabra i Puig", "Rambla de Fabra i Puig",
               "Avinguda de la Reina Maria Cristina", "Carrer d'Escòcia", "Carrer de la Indústria", "Carrer de Numància",
@@ -28,7 +28,7 @@ SIN_AMB = {
               "Passeig Marítim de la Barceloneta - Oriol Bohigas i Guardiola", "Camí de la Cadena", "Carrer de Felip II",
               "Carrer del Doctor Fleming", "Carrer de la Marina", "Carrer del Pont del Treball Digne", "Avinguda d'Icària",
               "Carrer de Dublín", "Passeig de la Zona Franca", "Plaça del Cinc d'Oros", "Passeig de Gràcia",
-              "Rambla de Guipúscoa"},
+              "Rambla de Guipúscoa", "Passeig de Valldaura"},
     "08077": {"Avinguda dels Països Catalans"},
     "08101": {"Carretera del Mig", "Avinguda de Josep Tarradellas i Joan", "Carrer d'Amadeu Torner"},
     "08211": {"Carretera de Laureà Miró", "Carretera del Sànson"},
