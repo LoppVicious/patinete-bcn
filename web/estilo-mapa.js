@@ -1,4 +1,4 @@
-// Mapa base de OpenFreeMap aclarado: calles en gris suave, parques y agua, y sin locales ni escudos de carretera.
+// Mapa base de OpenFreeMap aclarado: calles en gris suave, parques y agua, y sin locales, paradas de transporte ni escudos de carretera.
 import "./zona.js";
 const BASE = "https://tiles.openfreemap.org/styles/bright";
 const paleta = (TIERRA, CALLE, PRINCIPAL, RAPIDA, agua, verde, arena, hospital, edificio, plaza, sendero, tren, textos) => ({ TIERRA, textos, COLOR: [ // primera coincidencia con el id de la capa
@@ -19,7 +19,7 @@ const DIA = paleta("#f5f5f3", "#dde3e9", "#cbd5df", "#b3c1d1", "#a5dcee", "#cdeb
   { agua: "#3f8ba3", sitio: "#3c4043", calle: "#5f6b7a", halo: "#ffffffe6" });
 const NOCHE = paleta("#1b2230", "#333d4d", "#465266", "#5a6880", "#0f2a3d", "#1d3330", "#2e2d2a", "#33272d", "#202837", "#262f3d", "#2b3443", "#323b4a",
   { agua: "#6fa9c4", sitio: "#dfe4ea", calle: "#a9b4c2", halo: "#141a25e6" });
-const FUERA = /^landuse-(residential|suburb|commercial|industrial|school|railway)|casing|hatching|^boundary|^poi_r|shield|dash$|^road_oneway_opposite/;
+const FUERA = /^landuse-(residential|suburb|commercial|industrial|school|railway)|casing|hatching|^boundary|^poi_|shield|dash$|^road_oneway_opposite/;
 
 function aclarar(capa, { COLOR, textos }) {
   if (FUERA.test(capa.id)) return [];
