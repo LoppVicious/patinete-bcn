@@ -1,7 +1,7 @@
 import { buscar, direccionDe } from "./buscador.js";
-import { estiloMapa, guardarMapa, mapaGuardado, vestirMapa } from "./estilo-mapa.js";
+import { borrarMapa, estiloMapa, guardarMapa, mapaGuardado, vestirMapa } from "./estilo-mapa.js";
 import { llano } from "./lugares.js";
-import { diasRestantes, esDeNoche, repartoVigente, ritmoSemaforos, sumarSemaforos } from "./memoria.js";
+import { OPCIONES, diasRestantes, esDeNoche, leerAjustes, repartoVigente, ritmoSemaforos, sumarSemaforos } from "./memoria.js";
 import { crearNavegacion } from "./navegar.js";
 import { MAX_PARADAS, alternativas } from "./orden.js";
 import { rumbo } from "./seguir.js";
@@ -13,7 +13,8 @@ const REPOSITORIO = "https://github.com/LoppVicious/patinete-bcn";
 let salida = null, paradas = []; // { nombre, punto: [lon, lat] }; las paradas, en el orden en que se harán
 let manual = false; // el orden lo ha puesto el usuario arrastrando; si no, se busca el más rápido
 let marcas = [], peticion = 0, etapasListas = null;
-let estilo = "recomendada", planes = {}, ahorroPlan; // qué ruta se prefiere y las calculadas para esta lista, por estilo
+const ajustes = leerAjustes((() => { try { return localStorage.getItem("ajustes"); } catch { return null; } })()); // se cambia en su sitio: la navegación lo lee en marcha
+let estilo = ajustes.estilo, planes = {}, ahorroPlan; // qué ruta se prefiere y las calculadas para esta lista, por estilo
 const rapidez = new URLSearchParams(location.search).get("simular");
 const simulador = rapidez === null ? null : (await import("./simulador.js")).simular(Number(rapidez) || 1);
 
@@ -30,7 +31,7 @@ let modoNoche = "auto", noche = null;
 try { modoNoche = localStorage.getItem("noche") ?? "auto"; } catch { /* sin almacenamiento */ }
 function vestir() {
   const toca = modoNoche === "si" || (modoNoche === "auto" && esDeNoche());
-  for (const b of $("noche").querySelectorAll("button")) b.setAttribute("aria-pressed", b.value === modoNoche);
+  $("noche").value = modoNoche;
   if (toca === noche) return;
   noche = toca;
   document.documentElement.classList.toggle("noche", noche);
@@ -41,9 +42,8 @@ let cargado;
 vestir();
 setInterval(vestir, 60000);
 document.addEventListener("visibilitychange", vestir);
-$("noche").onclick = ({ target }) => {
-  if (!target.value) return;
-  modoNoche = target.value;
+$("noche").onchange = () => {
+  modoNoche = $("noche").value;
   try { localStorage.setItem("noche", modoNoche); } catch { /* sin almacenamiento */ }
   vestir();
 };
@@ -103,7 +103,11 @@ trabajador.onmessage = ({ data }) => {
   else if (nuevaEtapa?.id === data.id) {
     if (data.etapa) nuevaEtapa.bien(data.etapa); else nuevaEtapa.mal(new Error(data.error));
     nuevaEtapa = null;
-  } else if (data.error) { sinRuta(); decir(data.error, true); }
+  } else if (data.error) {
+    const estrictos = /^No hay ninguna ruta/.test(data.error) && (ajustes.pie < 150 || !ajustes.peatonales);
+    sinRuta();
+    decir(data.error + (estrictos ? " Prueba a permitir en Ajustes más tramos a pie o las calles peatonales." : ""), true);
+  }
   else if (data.plan) {
     planes = { [estilo]: data.plan.etapas };
     ahorroPlan = data.plan.ahorro;
@@ -329,7 +333,7 @@ $("mejorar").onclick = () => { manual = false; calcular(); };
 function calcular() {
   peticion++;
   if (paradas.length < 2) manual = false;
-  if (!paradas.length) estilo = "recomendada";
+  if (!paradas.length) { estilo = ajustes.estilo; $("volver").checked = ajustes.volver; }
   planes = {};
   $("mejorar").hidden = !manual;
   $("mejorar").textContent = "Usar el orden más rápido";
@@ -498,25 +502,27 @@ function guardarFavoritos(l) {
 }
 // Segundo paso de un favorito: con la dirección ya elegida, cómo se llama.
 function nombrar(campo) {
-  const { lugar } = anotando, nombre = campo.value.trim();
+  const { lugar, cambia, alGuardar } = anotando, nombre = campo.value.trim();
   resultados(opcion({ nombre: `Guardar como «${nombre || lugar.nombre}»`, detalle: nombre ? lugar.nombre : "O escribe antes un nombre corto" }, () => {
-    if (guardarFavoritos([...favoritos, { nombre: nombre || lugar.nombre, detalle: nombre ? lugar.nombre : "", punto: lugar.punto }])) avisar("Favorito guardado en este dispositivo.");
+    const f = { nombre: nombre || lugar.nombre, detalle: nombre ? lugar.nombre : "", punto: lugar.punto };
+    if (guardarFavoritos(cambia ? favoritos.map((x) => x === cambia ? f : x) : [...favoritos, f])) avisar("Favorito guardado en este dispositivo.");
     cerrar();
-    ofrecerSitios(campo);
+    alGuardar(campo);
   }));
 }
-function anotar(campo, favorito = false) {
+// `cambia`: favorito al que sustituye. `alGuardar(campo)`: a dónde se vuelve después.
+function anotar(campo, favorito = false, cambia = null, alGuardar = ofrecerSitios) {
   activo = campo;
-  anotando = { placeholder: campo.placeholder, favorito };
+  anotando = { placeholder: campo.placeholder, favorito, cambia, alGuardar };
   campo.value = "";
   campo.placeholder = favorito ? "Dirección del favorito" : "Dirección de tu casa";
   campo.focus();
   nota("Escribe calle, número y municipio, y elígela.");
 }
-function guardarCasa(campo, l) {
+function guardarCasa(campo, l, alGuardar) {
   casa = { nombre: "Casa", detalle: l.nombre, punto: l.punto };
   try { localStorage.setItem("casa", JSON.stringify(casa)); avisar("Casa guardada en este dispositivo."); } catch { avisar("No se ha podido guardar: se perderá al cerrar."); }
-  ofrecerSitios(campo);
+  alGuardar(campo);
 }
 
 async function sugerir(campo) {
@@ -538,14 +544,14 @@ async function sugerir(campo) {
     resultados(...propios, ...lista.map((l) => opcion(l, () => {
       if (anotando?.favorito) {
         anotando.lugar = l;
-        campo.value = "";
+        campo.value = anotando.cambia?.nombre ?? "";
         campo.placeholder = "Ponle un nombre";
         campo.focus();
         return nombrar(campo);
       }
-      const usar = anotando ? guardarCasa : elegir;
+      const usar = anotando ? guardarCasa : elegir, alGuardar = anotando?.alGuardar;
       cerrar();
-      usar(campo, l);
+      usar(campo, l, alGuardar);
     })));
   } catch (e) {
     if (signal.aborted) return;
@@ -606,9 +612,10 @@ let semaforos = { s: 0, n: 0 };
 try { semaforos = sumarSemaforos(semaforos, ...["s", "n"].map((k) => JSON.parse(localStorage.getItem("semaforos"))[k])); } catch { /* nada medido */ }
 const enviarSemaforos = () => trabajador.postMessage({ semaforo: ritmoSemaforos(semaforos) });
 enviarSemaforos();
+trabajador.postMessage({ ajustes });
 
 const navegacion = crearNavegacion({
-  mapa, dibujar, pedirEtapa, avisar, metros, duracion, simulador,
+  mapa, dibujar, pedirEtapa, avisar, metros, duracion, simulador, ajustes,
   alEntregar(l) {
     paradas = paradas.filter((p) => p !== l);
     // Si la página se recarga a medio reparto, se sigue desde la última entrega y no desde el principio.
@@ -778,15 +785,13 @@ function listarEvitados() {
   $("enviar-avisos").onclick = () => setTimeout(() => guardarMarcados(marcados.map((m) => lote.includes(m) ? { ...m, enviado: true } : m)));
 }
 function cerrarEvitados() { $("lista-evitados").hidden = true; }
-$("evitados").onclick = () => {
-  cerrar();
-  globo?.remove();
-  cerrarTramo();
-  desplegar(false);
+function verEvitados() {
+  despejar();
   listarEvitados(); // los días que quedan, al día
   $("lista-evitados").hidden = false;
   $("cerrar-evitados").focus();
-};
+}
+$("evitados").onclick = verEvitados;
 $("cerrar-evitados").onclick = () => { cerrarEvitados(); $("evitados").focus(); };
 
 // Quita los cortes caducados. El aviso espera a que la ruta esté calculada, para que su mensaje no lo tape.
@@ -802,6 +807,95 @@ function avisarCaducados() {
   avisar(caducados === 1 ? "Un tramo cortado ha caducado: ya no se evita." : `${caducados} tramos cortados han caducado: ya no se evitan.`);
   caducados = 0;
 }
+
+// --- Ajustes ---
+// Cierra lo que esté abierto sobre el mapa.
+function despejar() {
+  cerrar();
+  globo?.remove();
+  cerrarTramo();
+  cerrarEvitados();
+  desplegar(false);
+}
+const controles = [...$("ajustes").querySelectorAll("[data-ajuste]")];
+const guardarAjustes = () => { try { localStorage.setItem("ajustes", JSON.stringify(ajustes)); } catch { /* sin almacenamiento */ } };
+const agrandar = () => document.documentElement.classList.toggle("grande", ajustes.grande);
+let alAbrir; // cómo estaban al abrir la pantalla: la ruta se rehace una sola vez, al cerrarla
+for (const c of controles) c.onchange = () => {
+  const k = c.dataset.ajuste;
+  ajustes[k] = c.type === "checkbox" ? c.checked : OPCIONES[k].find((v) => String(v) === c.value);
+  guardarAjustes();
+  if (k === "grande") agrandar();
+  if (k === "ritmo") navegacion.voz.decir("En 100 metros, gira a la derecha.", true);
+};
+$("con-voz").onchange = () => navegacion.voz.activar($("con-voz").checked);
+$("con-voz").parentElement.hidden = $("ajustes").querySelector("[data-ajuste=ritmo]").parentElement.hidden = !navegacion.voz.disponible;
+
+function abrirAjustes() {
+  despejar();
+  document.activeElement?.blur();
+  alAbrir = { ...ajustes };
+  for (const c of controles) if (c.type === "checkbox") c.checked = ajustes[c.dataset.ajuste]; else c.value = String(ajustes[c.dataset.ajuste]);
+  $("con-voz").checked = navegacion.voz.activada;
+  $("ver-marcados").disabled = !marcados.length;
+  $("ver-marcados").textContent = marcados.length ? `Tramos marcados: ${marcados.length}` : "Sin tramos marcados: mantén pulsado el mapa para marcar uno";
+  preguntar(false);
+  listarSitios();
+  $("ajustes").showModal();
+  $("ajustes").scrollTop = 0;
+}
+$("abrir-ajustes").onclick = abrirAjustes;
+$("cerrar-ajustes").onclick = () => $("ajustes").close();
+$("ajustes").onclick = (e) => { if (e.target === $("ajustes")) $("ajustes").close(); }; // fuera de la pantalla, en el ordenador
+$("ajustes").addEventListener("close", () => {
+  const cambia = (...claves) => claves.some((k) => ajustes[k] !== alAbrir[k]);
+  if (cambia("pie", "peatonales", "velocidad")) trabajador.postMessage({ ajustes });
+  if (cambia("estilo")) estilo = ajustes.estilo;
+  if (cambia("volver")) $("volver").checked = ajustes.volver;
+  if (paradas.length && cambia("estilo", "pie", "peatonales", "velocidad", "volver")) calcular();
+});
+$("ver-marcados").onclick = () => { $("ajustes").close(); verEvitados(); };
+
+// Casa y favoritos: la dirección se escribe en el buscador y al guardarla se vuelve aquí.
+function listarSitios() {
+  const escribir = (...que) => { $("ajustes").close(); anotar($("parada"), ...que, abrirAjustes); };
+  const sitio = (l, cambiar, quitar) => {
+    const li = crear("li"), texto = crear("span", { textContent: l.nombre });
+    if (l.detalle) texto.append(crear("small", { textContent: l.detalle }));
+    const otro = crear("button", { type: "button", className: "cambiar", textContent: "Cambiar", onclick: cambiar });
+    const fuera = crear("button", { type: "button", className: "quitar", textContent: "×", onclick: () => { quitar(); listarSitios(); $("cerrar-ajustes").focus(); } });
+    otro.setAttribute("aria-label", `Cambiar ${l.nombre}`);
+    fuera.setAttribute("aria-label", `Borrar ${l.nombre}`);
+    li.append(texto, otro, fuera);
+    return li;
+  };
+  const nuevo = (texto, onclick) => {
+    const li = crear("li");
+    li.append(crear("button", { type: "button", className: "nuevo", textContent: texto, onclick }));
+    return li;
+  };
+  $("sitios").replaceChildren(
+    casa ? sitio(casa, () => escribir(false, null), () => { casa = null; try { localStorage.removeItem("casa"); } catch { /* sin almacenamiento */ } })
+      : nuevo("Añadir casa", () => escribir(false, null)),
+    ...favoritos.map((f) => sitio(f, () => escribir(true, f), () => guardarFavoritos(favoritos.filter((x) => x !== f)))),
+    ...(favoritos.length < MAX_FAVORITOS ? [nuevo("Añadir favorito", () => escribir(true, null))] : []));
+}
+
+function preguntar(si) {
+  $("seguro").hidden = !si;
+  $("borrar-todo").hidden = si;
+  if (si) { $("seguro").scrollIntoView({ block: "nearest" }); $("no-borrar").focus(); }
+}
+$("borrar-todo").onclick = () => preguntar(true);
+$("no-borrar").onclick = () => { preguntar(false); $("borrar-todo").focus(); };
+$("si-borrar").onclick = async () => {
+  // Una por una: otras webs de la misma dirección comparten el almacenamiento.
+  try { for (const k of ["ajustes", "casa", "favoritos", "mapa-ofrecido", "noche", "reparto", "semaforos", "tramos-marcados", "voz"]) localStorage.removeItem(k); } catch { /* sin almacenamiento */ }
+  try { await borrarMapa(); } catch { /* sin mapa guardado */ }
+  location.reload();
+};
+agrandar();
+$("volver").checked = ajustes.volver;
 
 $("vaciar").onclick = () => { paradas = []; salirDe(null); };
 
@@ -878,7 +972,7 @@ if (location.protocol === "https:" || new URLSearchParams(location.search).has("
   const sw = navigator.serviceWorker, habia = Boolean(sw?.controller);
   // Con algo a medias se avisa; si no, se pasa a la versión nueva sin molestar.
   const renovar = () => {
-    if (salida || paradas.length || navegacion.activa || document.activeElement?.matches("input")) $("actualizar").hidden = false;
+    if (salida || paradas.length || navegacion.activa || document.activeElement?.matches("input") || $("ajustes").open) $("actualizar").hidden = false;
     else location.reload();
   };
   if (sw && self.caches) ofrecerMapa();
@@ -891,9 +985,10 @@ if (location.protocol === "https:" || new URLSearchParams(location.search).has("
   }, () => { /* sin uso sin conexión, pero la app funciona */ });
 }
 
-// Mapa de fondo para cuando no haya cobertura: se ofrece una vez sobre el mapa y siempre en el panel de la ruta.
+// Mapa de fondo para cuando no haya cobertura: se ofrece una vez sobre el mapa y siempre en Ajustes.
 async function ofrecerMapa() {
-  const boton = $("guardar-mapa"), poner = (texto, activo) => { boton.textContent = texto; boton.disabled = !activo; boton.hidden = false; };
+  const boton = $("guardar-mapa");
+  const poner = (texto, activo) => { boton.textContent = texto; boton.disabled = !activo; boton.hidden = false; $("borrar-mapa").hidden = texto !== LISTO; };
   const LISTO = "Mapa guardado: se ve sin cobertura", OFERTA = "Guardar el mapa para verlo sin cobertura (25 MB)";
   const rechazar = () => { $("ofrecer-mapa").hidden = true; try { localStorage.setItem("mapa-ofrecido", "si"); } catch { /* sin almacenamiento */ } };
   $("ahora-no").onclick = rechazar;
@@ -906,10 +1001,11 @@ async function ofrecerMapa() {
       poner(LISTO, false);
       if (!navegacion.activa) avisar("Mapa guardado: ya se ve sin cobertura.");
     } catch {
-      poner(OFERTA, true);
+      poner("No se ha podido guardar entero. Volver a intentarlo", true);
       avisar("No se ha podido guardar el mapa entero. Inténtalo con mejor conexión.");
     } finally { clearTimeout(lento); }
   };
+  $("borrar-mapa").onclick = async () => { await borrarMapa(); poner(OFERTA, true); boton.focus(); };
   if (await mapaGuardado()) return poner(LISTO, false);
   poner(OFERTA, true);
   try { $("ofrecer-mapa").hidden = localStorage.getItem("mapa-ofrecido") === "si"; } catch { /* sin almacenamiento */ }

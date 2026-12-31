@@ -16,6 +16,11 @@ onmessage = async ({ data }) => {
     if (perdidas.length) postMessage({ perdidas });
     return;
   }
+  if (data.ajustes) {
+    (await red).ajustar(data.ajustes);
+    tiempos = new Map();
+    return;
+  }
   if (data.semaforo) {
     (await red).cambiarSemaforo(data.semaforo);
     tiempos = new Map();

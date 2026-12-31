@@ -13,12 +13,13 @@ const flecha = (m) => m.tipo === "llegar" ? "llegar" : m.tipo === "bajar" ? "pie
 const RECALCULAR_CADA = 8000, SIN_SENAL = 12000, RECENTRAR = 10000;
 
 // `pedirEtapa(desde, hasta)` devuelve la etapa nueva; `alTerminar(entregadas, posicion, completo)` se llama al salir.
+// `ajustes`: { ritmo } de la voz y { norte }, si el mapa va con el norte arriba en vez de girar.
 // `alMedir(segundosParado, semaforos)`, opcional, recibe lo medido en cada trozo de ruta recorrido.
-export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, duracion, alEntregar, alTerminar, alMedir, simulador }) {
+export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, duracion, alEntregar, alTerminar, alMedir, simulador, ajustes }) {
   const puck = Object.assign(document.createElement("div"), { className: "yo" });
   const marca = new maplibregl.Marker({ element: puck, rotationAlignment: "map", pitchAlignment: "map" });
   let etapas, n, g, vigilante, reloj, bloqueo, ultima, pidiendo, ultimoCalculo, centrado, vuelve, cuadro, vista, situado, seguro, caducas, medidor, avisos, activa = false;
-  const voz = crearVoz($("voz"));
+  const voz = crearVoz($("voz"), () => ajustes.ritmo);
 
   // --- Pantalla encendida ---
   async function encender() {
@@ -56,7 +57,7 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
       vista.punto = [inicio.punto[0] + (punto[0] - inicio.punto[0]) * f, inicio.punto[1] + (punto[1] - inicio.punto[1]) * f];
       vista.giro = inicio.giro + dg * Math.min(1, f * 1.5);
       marca.setLngLat(vista.punto).setRotation(vista.giro);
-      if (centrado) mapa.jumpTo({ center: vista.punto, bearing: vista.giro });
+      if (centrado) mapa.jumpTo({ center: vista.punto, bearing: ajustes.norte ? 0 : vista.giro });
       if (f < 1) cuadro = requestAnimationFrame(paso);
     };
     paso(ahora);
@@ -66,8 +67,9 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
     $("centrar").hidden = true;
     if (!vista) { centrado = true; return; }
     centrado = false;
-    mapa.easeTo({ center: vista.punto, bearing: vista.giro, zoom: 17, pitch: 45, duration: 700,
-      padding: { top: innerHeight * .35, bottom: 0, left: 0, right: 0 } });
+    // Con el norte arriba se puede ir hacia cualquier lado de la pantalla: sin inclinar y en el centro.
+    mapa.easeTo({ center: vista.punto, zoom: 17, duration: 700, ...(ajustes.norte ? { bearing: 0, pitch: 0 } : { bearing: vista.giro, pitch: 45 }),
+      padding: { top: ajustes.norte ? 0 : innerHeight * .35, bottom: 0, left: 0, right: 0 } });
     vuelve = setTimeout(() => { if (activa) centrado = true; }, 720);
   }
   // Tocar el mapa lo suelta para mirar alrededor; se recentra solo.
@@ -237,6 +239,7 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
     delante() { return ultima ? g.proximoTramo() : null; },
     // Tras marcar un tramo, la ruta en curso ya no vale.
     rehacer() { caducas = true; ultimoCalculo = 0; pidiendo = null; recalcular(ultima?.punto ?? g.punto(0)); },
+    voz,
     get activa() { return activa; },
     get pantallaEncendida() { return Boolean(bloqueo && !bloqueo.released); },
   };

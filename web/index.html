@@ -20,7 +20,7 @@
   <form id="viaje" autocomplete="off">
     <div class="campo" id="desde" hidden><i class="punto" aria-hidden="true"></i><input id="origen" type="search" aria-label="Salida" spellcheck="false" autocorrect="off" enterkeyhint="search" placeholder="¿Desde dónde sales?"></div>
     <ol id="paradas" aria-label="Paradas, en el orden en que las harás"></ol>
-    <div class="campo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg><input id="parada" type="search" aria-label="Parada" spellcheck="false" autocorrect="off" enterkeyhint="search"></div>
+    <div class="campo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg><input id="parada" type="search" aria-label="Parada" spellcheck="false" autocorrect="off" enterkeyhint="search"><button type="button" id="abrir-ajustes" aria-label="Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
     <button type="button" id="invertir" hidden aria-label="Intercambiar salida y parada"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 19V5M4 9l4-4 4 4M16 5v14M12 15l4 4 4-4"/></svg></button>
     <button type="submit" hidden></button>
     <button type="button" id="mejorar" hidden></button>
@@ -37,15 +37,42 @@
   <p id="aviso"></p>
   <button type="button" id="iniciar" hidden>Iniciar</button>
   <div id="detalle" hidden>
-    <label id="vuelta">Volver a la salida al terminar<input id="volver" type="checkbox"></label>
-    <div id="noche" role="group" aria-label="Modo noche"><span>Modo noche</span><div><button type="button" value="auto">Auto</button><button type="button" value="si">Sí</button><button type="button" value="no">No</button></div></div>
+    <label id="vuelta">Volver a la salida al terminar<input id="volver" class="interruptor" type="checkbox"></label>
     <p id="notas"></p>
-    <p id="fecha-mapa"></p>
-    <button type="button" id="guardar-mapa" hidden></button>
     <details id="recorrido"><summary>Calle a calle</summary><ol id="pasos"></ol></details>
     <button type="button" id="vaciar">Borrar la ruta</button>
   </div>
 </section>
+<dialog id="ajustes" aria-labelledby="titulo-ajustes">
+  <header><h2 id="titulo-ajustes">Ajustes</h2><button type="button" id="cerrar-ajustes">Listo</button></header>
+  <section>
+    <h3>Ruta</h3>
+    <label><span>Ruta preferida</span><select data-ajuste="estilo"><option value="recomendada">Recomendada</option><option value="rapida">Más rápida</option><option value="llana">Menos cuestas</option><option value="sinpie">Menos a pie</option></select></label>
+    <label><span>Tramos a pie<small>En mitad de la ruta. Para llegar a un portal se anda lo que haga falta.</small></span><select data-ajuste="pie"><option value="150">Hasta 150 m</option><option value="50">Hasta 50 m</option><option value="0">Nada</option></select></label>
+    <label><span>Pasar por calles peatonales<small>Si no, el último trozo hasta una de ellas es a pie.</small></span><input type="checkbox" class="interruptor" data-ajuste="peatonales"></label>
+    <label><span>Velocidad del patinete</span><select data-ajuste="velocidad"><option value="25">25 km/h</option><option value="20">20 km/h</option></select></label>
+    <label><span>Volver siempre a la salida</span><input type="checkbox" class="interruptor" data-ajuste="volver"></label>
+    <h3>Navegación</h3>
+    <label><span>Voz</span><input type="checkbox" class="interruptor" id="con-voz"></label>
+    <label><span>Velocidad de la voz</span><select data-ajuste="ritmo"><option value="0.85">Lenta</option><option value="1">Normal</option><option value="1.25">Rápida</option></select></label>
+    <label><span>Norte siempre arriba<small>Si no, el mapa gira contigo.</small></span><input type="checkbox" class="interruptor" data-ajuste="norte"></label>
+    <h3>Aspecto</h3>
+    <label><span>Modo noche</span><select id="noche"><option value="auto">Automático</option><option value="si">Sí</option><option value="no">No</option></select></label>
+    <label><span>Letra grande</span><input type="checkbox" class="interruptor" data-ajuste="grande"></label>
+    <h3>Casa y favoritos</h3>
+    <ul id="sitios"></ul>
+    <h3>Mapa y datos</h3>
+    <button type="button" id="ver-marcados"></button>
+    <button type="button" id="guardar-mapa" hidden></button>
+    <button type="button" id="borrar-mapa" hidden>Borrar el mapa guardado</button>
+    <button type="button" id="borrar-todo">Borrar todo lo guardado</button>
+    <div id="seguro" role="group" aria-labelledby="pregunta" hidden>
+      <p id="pregunta">Se borran de este móvil la dirección de casa, los favoritos, la ruta, los tramos marcados, los ajustes y el mapa sin cobertura. No se puede deshacer.</p>
+      <button type="button" id="si-borrar">Borrar todo</button><button type="button" id="no-borrar">Cancelar</button>
+    </div>
+    <p id="fecha-mapa"></p>
+  </section>
+</dialog>
 <section id="guia" aria-label="Indicaciones">
   <svg id="flecha" viewBox="0 0 24 24" aria-hidden="true"><path d=""/></svg>
   <div><span id="lejos"></span><strong id="titulo" aria-live="polite"></strong><span id="via"></span><span id="luego"></span></div>

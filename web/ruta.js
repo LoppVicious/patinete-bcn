@@ -11,6 +11,8 @@ export const AJUSTES = {
   peaje: 0,               // s que «cuesta» además cada metro a pie al elegir camino; tampoco se suman al tiempo
   semaforo: 10,           // s de espera en cada semáforo
   lejos: 300,             // m: más allá, el punto se considera fuera de la red
+  tope: 25,               // km/h que alcanza el patinete
+  peatonales: true,       // si se puede circular por las calles peatonales
 };
 // Qué se prefiere al elegir camino. La recomendada mira el tiempo y, un poco, la batería.
 export const ESTILOS = { recomendada: { subida: 4, peaje: 0 }, rapida: { subida: 0, peaje: 0 }, llana: { subida: 20, peaje: 1.5 }, sinpie: { subida: 4, peaje: 3 } };
@@ -96,7 +98,7 @@ export class Red {
   // Segundos por un sentido, con sus semáforos; Infinity si no se circula. La red trae `sem` a 10 s por semáforo.
   #segundos(d) {
     const a = this.aristas[d >> 1], v = this.velocidad(d);
-    return v ? this.#rodando(a.m, v, this.sube[d]) + a.sem * (this.k.semaforo / 10) : Infinity;
+    return v ? this.#rodando(a.m, Math.min(v, this.k.tope), this.sube[d]) + a.sem * (this.k.semaforo / 10) : Infinity;
   }
   // Cambia lo que se espera en cada semáforo, sin tocar los tramos marcados. La búsqueda sigue siendo exacta:
   // la distancia que la guía no cuenta semáforos.
@@ -104,20 +106,36 @@ export class Red {
     this.k.semaforo = segundos;
     for (let d = 0; d < 2 * this.aristas.length; d++) this.seg[d] = this.#segundos(d);
   }
+  // Lo que ha elegido el usuario: metros a pie en mitad de la ruta, si usa calles peatonales y la velocidad del patinete.
+  // Al salir y al llegar se anda más si hace falta, para no dejar un portal sin acceso.
+  ajustar({ pie, peatonales, velocidad }) {
+    Object.assign(this.k, { pieMax: pie, extremos: [...(pie < 150 ? [50] : []), ...AJUSTES.extremos], peatonales, tope: velocidad });
+    this.vistos.clear();
+    this.entra.clear();
+    for (const l of this.rueda) l.length = 0;
+    for (let d = 0; d < 2 * this.aristas.length; d++) {
+      this.seg[d] = this.#segundos(d);
+      if (this.velocidad(d)) { this.rueda[this.desde(d)].push(d); this.entra.add(this.fin[d]); }
+    }
+  }
   cambiarEstilo(nombre) { Object.assign(this.k, ESTILOS[nombre]); }
   #unir(a) {
     const i = this.aristas.push(a) - 1;
-    for (const [d, de, a_, v, sube = 0] of [[2 * i, a.u, a.v, a.ida, a.sube], [2 * i + 1, a.v, a.u, a.vuelta, a.baja]]) {
+    for (const [d, de, a_, sube = 0] of [[2 * i, a.u, a.v, a.sube], [2 * i + 1, a.v, a.u, a.baja]]) {
       this.fin[d] = a_;
       this.largo[d] = a.m;
       this.sube[d] = sube;
       this.seg[d] = this.#segundos(d);
-      if (v) { this.rueda[de].push(d); this.entra.add(a_); }
+      if (this.velocidad(d)) { this.rueda[de].push(d); this.entra.add(a_); }
       if (a.pie) this.anda[de].push(d);
     }
   }
   desde(d) { const a = this.aristas[d >> 1]; return d & 1 ? a.v : a.u; }
-  velocidad(d) { const a = this.aristas[d >> 1]; return d & 1 ? a.vuelta : a.ida; }
+  // km/h permitidos en un sentido; 0 si no se circula.
+  velocidad(d) {
+    const a = this.aristas[d >> 1];
+    return !this.k.peatonales && this.vias[a.via]?.[2] === "peatonal" ? 0 : d & 1 ? a.vuelta : a.ida;
+  }
   puntos(d) { const p = this.aristas[d >> 1].pts; return d & 1 ? p.slice().reverse() : p; }
 
   // Rumbo al salir (o al llegar) de un tramo, medido en unos 8 m para no depender de un vértice suelto.
@@ -150,7 +168,7 @@ export class Red {
     const hallados = [];
     let pie = null;
     this.aristas.forEach((a, i) => {
-      const rueda = a.ida || a.vuelta;
+      const rueda = this.velocidad(2 * i) || this.velocidad(2 * i + 1);
       let mejor = null, antes = 0;
       for (let k = 1; k < a.pts.length; k++) {
         const s = a.pts[k - 1], t = a.pts[k], dx = t[0] - s[0], dy = t[1] - s[1], l2 = dx * dx + dy * dy;
@@ -371,10 +389,10 @@ export class Red {
     const poner = (i, ida, vuelta, cortada) => {
       const a = this.aristas[i];
       Object.assign(a, { ida, vuelta, cortada });
-      for (const [d, n, v] of [[2 * i, a.u, ida], [2 * i + 1, a.v, vuelta]]) {
+      for (const [d, n] of [[2 * i, a.u], [2 * i + 1, a.v]]) {
         this.seg[d] = this.#segundos(d);
         this.rueda[n] = this.rueda[n].filter((x) => x !== d);
-        if (v) { this.rueda[n].push(d); this.entra.add(this.fin[d]); }
+        if (this.velocidad(d)) { this.rueda[n].push(d); this.entra.add(this.fin[d]); }
       }
     };
     for (const [i, v] of this.marcadas) poner(i, v.ida, v.vuelta, false);

@@ -68,11 +68,12 @@ export class Avisos {
   }
 }
 
-export function crearVoz(boton) {
+// `ritmo()` da la velocidad a la que habla: 1 es la normal.
+export function crearVoz(boton, ritmo = () => 1) {
   const voz = globalThis.speechSynthesis;
   if (!voz || !globalThis.SpeechSynthesisUtterance) {
     boton.hidden = true;
-    return { decir() {}, callar() {} };
+    return { decir() {}, callar() {}, activar() {}, activada: false, disponible: false };
   }
   let activada = true, cola = [], espera = null, sonando;
   try { activada = localStorage.getItem("voz") !== "no"; } catch { /* sin almacenamiento */ }
@@ -80,7 +81,7 @@ export function crearVoz(boton) {
 
   function hablar(texto) {
     // Se guarda la referencia: hay navegadores que cortan la locución si se recoge de la memoria.
-    sonando = Object.assign(new SpeechSynthesisUtterance(texto), { lang: "es-ES" });
+    sonando = Object.assign(new SpeechSynthesisUtterance(texto), { lang: "es-ES", rate: ritmo() });
     if (voz.paused) voz.resume();
     voz.speak(sonando);
   }
@@ -101,11 +102,12 @@ export function crearVoz(boton) {
     cola = [];
     voz.cancel();
   }
-  boton.onclick = () => {
-    activada = !activada;
+  function activar(si) {
+    activada = si;
     boton.setAttribute("aria-pressed", activada);
     try { localStorage.setItem("voz", activada ? "si" : "no"); } catch { /* sin almacenamiento */ }
     if (activada) decir("Voz activada."); else callar();
-  };
-  return { decir, callar };
+  }
+  boton.onclick = () => activar(!activada);
+  return { decir, callar, activar, get activada() { return activada; }, disponible: true };
 }

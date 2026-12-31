@@ -11,6 +11,15 @@ export function repartoVigente(texto, ahora = Date.now()) {
   } catch { return null; }
 }
 
+// Ajustes y sus valores posibles; el primero es el de fábrica. La voz y el modo noche se guardan aparte.
+export const OPCIONES = { estilo: ["recomendada", "rapida", "llana", "sinpie"], pie: [150, 50, 0], peatonales: [true, false], velocidad: [25, 20],
+  volver: [false, true], ritmo: [1, .85, 1.25], norte: [false, true], grande: [false, true] };
+export function leerAjustes(texto) {
+  let a = null;
+  try { a = JSON.parse(texto); } catch { /* estropeados: los de fábrica */ }
+  return Object.fromEntries(Object.entries(OPCIONES).map(([k, valores]) => [k, valores.includes(a?.[k]) ? a[k] : valores[0]]));
+}
+
 // Días que le quedan a un tramo marcado, 0 si ya ha caducado. Los que no son cortes no caducan: Infinity.
 export function diasRestantes({ cortada, fecha }, ahora = Date.now()) {
   return cortada ? Math.max(0, Math.ceil((fecha + DURA_CORTE - ahora) / DIA)) || 0 : Infinity;

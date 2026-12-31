@@ -68,6 +68,7 @@ export function vestirMapa(mapa, noche) {
 export async function mapaGuardado() {
   return Boolean(await (await caches.open(MAPA_BASE.CACHE)).match(MAPA_BASE.COMPLETO));
 }
+export const borrarMapa = () => caches.delete(MAPA_BASE.CACHE);
 // Guarda el mapa de toda la zona. Si se corta, al repetir solo baja lo que falte. `avance` recibe de 0 a 1.
 export async function guardarMapa(avance) {
   const cache = await caches.open(MAPA_BASE.CACHE), leer = async (url) => (await fetch(url)).json();
