@@ -18,7 +18,7 @@ MINIMO_SENTIDO = 20
 MINIMO_NOMBRE = 30
 SEGUNDOS_SEMAFORO = 10
 # Calles revisadas con el usuario. En sus trozos dudosos no basta con que el AMB diga que son de 30: Fabra i Puig no lo es
-# y las demás tienen su propio carril bici, así que la calzada no hace falta (Valldaura, salvo de Bartrina a Rio de Janeiro).
+# y las demás tienen su propio carril bici, así que la calzada no hace falta.
 SIN_AMB = {
     "08019": {"Passeig de Fabra i Puig", "Rambla de Fabra i Puig",
               "Avinguda de la Reina Maria Cristina", "Carrer d'Escòcia", "Carrer de la Indústria", "Carrer de Numància",
@@ -33,6 +33,9 @@ SIN_AMB = {
     "08101": {"Carretera del Mig", "Avinguda de Josep Tarradellas i Joan", "Carrer d'Amadeu Torner"},
     "08211": {"Carretera de Laureà Miró", "Carretera del Sànson"},
 }
+# Trozos de esas calles que el usuario deja abiertos: Valldaura de Bartrina a Rio de Janeiro (el único "tertiary") no tiene
+# carril, y OSM y el AMB coinciden en que es de 30.
+ABIERTAS = {("Passeig de Valldaura", "tertiary")}
 SENTIDO = {"Dir 1": (True, False), "Dir -1": (False, True), "Dir 0": (True, True)}
 
 
@@ -322,7 +325,8 @@ def main():
         if not municipios:
             continue
         norma = norma_comun(municipios)
-        if via in CALZADAS and any(t.get("name") in SIN_AMB.get(m, ()) for m in municipios) and dudosa(t, muni, norma.censo):
+        revisada = any(t.get("name") in SIN_AMB.get(m, ()) for m in municipios) and (t.get("name"), via) not in ABIERTAS
+        if via in CALZADAS and revisada and dudosa(t, muni, norma.censo):
             muni = replace(muni, amb="")
         tramo = clasificar(t, muni, paseo, norma)
         avisos = list(tramo.avisos)

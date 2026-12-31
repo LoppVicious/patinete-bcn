@@ -70,7 +70,9 @@ class Grafo(unittest.TestCase):
         nombres = generar.SIN_AMB["08019"]
         for via in {self.tabla[a[7]][0] for a in self.aristas if self.tabla[a[7]][1] in nombres}:
             t = self.vias[via]["tags"]
-            if int(t.get("maxspeed", 30)) >= 30 and t["highway"] in ("primary", "secondary", "tertiary") and int(t.get("lanes", 0)) > (1 if t.get("oneway") == "yes" else 2):
+            if (t.get("name"), t["highway"]) in generar.ABIERTAS:
+                self.assertEqual(t.get("maxspeed"), "30", f"way {via}")  # si OSM deja de darla de 30, hay que volver a mirarla
+            elif int(t.get("maxspeed", 30)) >= 30 and t["highway"] in ("primary", "secondary", "tertiary") and int(t.get("lanes", 0)) > (1 if t.get("oneway") == "yes" else 2):
                 m = self.calles30.acompañan([self.puntos[n] for n in self.vias[via]["nodes"]], 10, 15)
                 self.assertTrue(self.carril(t) or sum(map(bool, m)) >= .7 * len(m), f"way {via}: {t}")
 
