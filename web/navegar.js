@@ -11,14 +11,17 @@ const FLECHAS = {
 const flecha = (m) => m.tipo === "llegar" ? "llegar" : m.tipo === "bajar" ? "pie" : Math.abs(m.giro) < 35 ? "recto"
   : Math.abs(m.giro) > 150 ? "vuelta" : m.giro > 0 ? "derecha" : "izquierda";
 const RECALCULAR_CADA = 8000, SIN_SENAL = 12000, RECENTRAR = 10000;
+const QUIETO = 1, QUIETO_GIRO = 3; // m y grados: con menos cambio que esto el mapa no se mueve
+// Lo que más gasta después de la pantalla es redibujar el mapa. `cada`: ms entre imágenes; `linea`: m entre recortes de la ruta.
+const NORMAL = { cada: 33, nitidez: 2, linea: 5 }, AHORRO = { cada: 100, nitidez: 1.5, linea: 15 };
 
 // `pedirEtapa(desde, hasta)` devuelve la etapa nueva; `alTerminar(entregadas, posicion, completo)` se llama al salir.
-// `ajustes`: { ritmo } de la voz y { norte }, si el mapa va con el norte arriba en vez de girar.
+// `ajustes`: { ritmo } de la voz, { norte }, si el mapa va con el norte arriba en vez de girar, y { ahorro } de batería.
 // `alMedir(segundosParado, semaforos)`, opcional, recibe lo medido en cada trozo de ruta recorrido.
 export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, duracion, alEntregar, alTerminar, alMedir, simulador, ajustes }) {
   const puck = Object.assign(document.createElement("div"), { className: "yo" });
   const marca = new maplibregl.Marker({ element: puck, rotationAlignment: "map", pitchAlignment: "map" });
-  let etapas, n, g, vigilante, reloj, bloqueo, ultima, pidiendo, ultimoCalculo, centrado, vuelve, cuadro, vista, situado, seguro, caducas, medidor, avisos, activa = false;
+  let etapas, n, g, vigilante, reloj, bloqueo, ultima, pidiendo, ultimoCalculo, centrado, vuelve, cuadro, vista, situado, seguro, caducas, medidor, avisos, meta, trazado, gasto = NORMAL, activa = false;
   const voz = crearVoz($("voz"), () => ajustes.ritmo);
 
   // --- Pantalla encendida ---
@@ -43,21 +46,51 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
   document.addEventListener("visibilitychange", vigilar);
   document.addEventListener("visibilitychange", () => medidor?.cortar());
 
+  // --- Batería ---
+  // En marcha, los nombres de las calles aparecen y se van fundiendo, y con eso el mapa se redibujaría sin descanso: se le
+  // pone un ritmo máximo. Al salir vuelve a ir como siempre, para que moverlo con el dedo sea fluido.
+  let turno = null, dibujado = 0;
+  function frenar() {
+    mapa.setPixelRatio(Math.min(devicePixelRatio, gasto.nitidez));
+    mapa.triggerRepaint = () => {
+      turno ??= setTimeout(() => {
+        turno = null;
+        dibujado = performance.now();
+        maplibregl.Map.prototype.triggerRepaint.call(mapa);
+      }, Math.max(0, dibujado + gasto.cada - 8 - performance.now()));
+    };
+  }
+  function soltarFreno() {
+    clearTimeout(turno);
+    turno = null;
+    delete mapa.triggerRepaint;
+    mapa.setPixelRatio(undefined); // la de la pantalla
+  }
+
   // --- Movimiento suave entre lecturas del GPS ---
+  const encuadrar = () => mapa.jumpTo({ center: vista.punto, bearing: ajustes.norte ? 0 : vista.giro });
   function mover(punto, giro) {
     const ahora = performance.now();
+    if (vista && distancia(meta.punto, punto) < QUIETO && Math.abs(((giro - meta.giro + 540) % 360) - 180) < QUIETO_GIRO) {
+      vista.t = ahora;
+      return;
+    }
+    meta = { punto, giro };
     const de = vista ?? { punto, giro };
     const salto = distancia(de.punto, punto) > 200;
     const dura = salto || !vista ? 0 : Math.min(1500, Math.max(300, ahora - (vista.t ?? ahora - 1000)));
     const dg = ((giro - de.giro + 540) % 360) - 180, inicio = { punto: de.punto, giro: de.giro };
     vista = { ...inicio, t: ahora };
     cancelAnimationFrame(cuadro);
+    let pintado = -Infinity;
     const paso = (t) => {
       const f = dura ? Math.max(0, Math.min(1, (t - ahora) / dura)) : 1;
+      if (f < 1 && t - pintado < gasto.cada - 4) { cuadro = requestAnimationFrame(paso); return; }
+      pintado = t;
       vista.punto = [inicio.punto[0] + (punto[0] - inicio.punto[0]) * f, inicio.punto[1] + (punto[1] - inicio.punto[1]) * f];
       vista.giro = inicio.giro + dg * Math.min(1, f * 1.5);
       marca.setLngLat(vista.punto).setRotation(vista.giro);
-      if (centrado) mapa.jumpTo({ center: vista.punto, bearing: ajustes.norte ? 0 : vista.giro });
+      if (centrado) encuadrar();
       if (f < 1) cuadro = requestAnimationFrame(paso);
     };
     paso(ahora);
@@ -68,9 +101,9 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
     if (!vista) { centrado = true; return; }
     centrado = false;
     // Con el norte arriba se puede ir hacia cualquier lado de la pantalla: sin inclinar y en el centro.
-    mapa.easeTo({ center: vista.punto, zoom: 17, duration: 700, ...(ajustes.norte ? { bearing: 0, pitch: 0 } : { bearing: vista.giro, pitch: 45 }),
+    mapa.easeTo({ center: vista.punto, zoom: 17, duration: 700, ...(ajustes.norte ? { bearing: 0, pitch: 0 } : { bearing: vista.giro, pitch: ajustes.ahorro ? 0 : 45 }),
       padding: { top: ajustes.norte ? 0 : innerHeight * .35, bottom: 0, left: 0, right: 0 } });
-    vuelve = setTimeout(() => { if (activa) centrado = true; }, 720);
+    vuelve = setTimeout(() => { if (activa) { centrado = true; encuadrar(); } }, 720);
   }
   // Tocar el mapa lo suelta para mirar alrededor; se recentra solo.
   function soltar() {
@@ -106,7 +139,9 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
   }
 
   function pintar() {
-    dibujar([...g.resto(), ...etapas.slice(n + 1).flatMap((e) => e.tramos.map(({ pie, linea }) => ({ pie, linea, luego: true })))]);
+    if (g.s - trazado < gasto.linea) return;
+    trazado = g.s;
+    dibujar("ruta", g.resto());
   }
   function medir() {
     const m = medidor?.terminar();
@@ -120,7 +155,9 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
     if (alMedir && !simulador) medidor = new Medidor(g);
     rotular();
     simulador?.seguir(etapa);
+    trazado = -Infinity;
     pintar();
+    dibujar("luego", etapas.slice(n + 1).flatMap((e) => e.tramos));
   }
 
   async function recalcular(desde) {
@@ -213,6 +250,7 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
     bloqueo = null;
     simulador?.seguir(null);
     marca.remove();
+    soltarFreno();
     document.body.classList.remove("navegando");
     mapa.stop();
     mapa.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 400 });
@@ -225,6 +263,8 @@ export function crearNavegacion({ mapa, dibujar, pedirEtapa, avisar, metros, dur
       if (!navigator.geolocation) return avisar("Este navegador no da la ubicación.");
       etapas = lista; n = 0; ultima = vista = pidiendo = null; situado = caducas = false; ultimoCalculo = 0; centrado = false;
       activa = true;
+      gasto = ajustes.ahorro ? AHORRO : NORMAL;
+      frenar();
       document.body.classList.add("navegando");
       $("centrar").hidden = true;
       avisos = new Avisos();

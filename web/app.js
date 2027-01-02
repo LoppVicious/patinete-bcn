@@ -68,18 +68,20 @@ const medir = () => document.documentElement.style.setProperty("--hoja", $("hoja
 new ResizeObserver(medir).observe($("hoja"));
 const vacio = { type: "FeatureCollection", features: [] };
 cargado = new Promise((ok) => mapa.once("load", () => {
-  mapa.addSource("ruta", { type: "geojson", data: vacio });
+  for (const fuente of ["luego", "ruta"]) mapa.addSource(fuente, { type: "geojson", data: vacio });
   // Por debajo de los nombres de las calles, para que se sigan leyendo.
   const nombres = mapa.getStyle().layers.find((l) => l.type === "symbol" && /name/.test(l.id) && !/^water/.test(l.id))?.id;
-  const capa = (id, filtro, paint) => mapa.addLayer({ id, type: "line", source: "ruta", filter: filtro, layout: { "line-cap": "round", "line-join": "round" },
-    paint: { ...paint, "line-opacity": ["case", ["get", "luego"], 0.3, 1] } }, nombres);
+  const capa = (fuente, id, filtro, paint) => mapa.addLayer({ id: `${fuente}-${id}`, type: "line", source: fuente, filter: filtro, layout: { "line-cap": "round", "line-join": "round" },
+    paint: { ...paint, "line-opacity": fuente === "luego" ? 0.3 : 1 } }, nombres);
   const grueso = (a, b) => ["interpolate", ["linear"], ["zoom"], 12, a, 17, b];
   // Las otras rutas para elegir, en gris y debajo de la elegida.
   mapa.addSource("otras", { type: "geojson", data: vacio });
   mapa.addLayer({ id: "otras", type: "line", source: "otras", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#8494ab", "line-width": grueso(5, 10) } }, nombres);
-  capa("borde", ["!", ["get", "pie"]], { "line-color": "#0d47b5", "line-width": grueso(7, 13) });
-  capa("rodar", ["!", ["get", "pie"]], { "line-color": "#2f7bff", "line-width": grueso(5, 10) });
-  capa("andar", ["get", "pie"], { "line-color": "#e06c00", "line-width": grueso(5, 8), "line-dasharray": [0, 1.6] });
+  for (const fuente of ["luego", "ruta"]) {
+    capa(fuente, "borde", ["!", ["get", "pie"]], { "line-color": "#0d47b5", "line-width": grueso(7, 13) });
+    capa(fuente, "rodar", ["!", ["get", "pie"]], { "line-color": "#2f7bff", "line-width": grueso(5, 10) });
+    capa(fuente, "andar", ["get", "pie"], { "line-color": "#e06c00", "line-width": grueso(5, 8), "line-dasharray": [0, 1.6] });
+  }
   // Tramos marcados y el que se está eligiendo, por encima de la ruta.
   mapa.addSource("marcados", { type: "geojson", data: vacio });
   mapa.addLayer({ id: "marcados", type: "line", source: "marcados", layout: { "line-cap": "butt", "line-join": "round" },
@@ -126,8 +128,9 @@ const pedirEtapa = (desde, hasta) => new Promise((bien, mal) => {
   nuevaEtapa = { bien, mal, id: ++peticion };
   trabajador.postMessage({ id: peticion, desde, hasta, estilo });
 });
-const dibujar = (tramos) => mapa.getSource("ruta").setData({ type: "FeatureCollection", features: tramos.map((t) => ({
-  type: "Feature", properties: { pie: t.pie, luego: Boolean(t.luego) }, geometry: { type: "LineString", coordinates: t.linea } })) });
+// `fuente`: "ruta" o "luego", que son las etapas que esperan mientras se navega. Van aparte para no redibujarlas en marcha.
+const dibujar = (fuente, tramos) => mapa.getSource(fuente).setData({ type: "FeatureCollection", features: tramos.map((t) => ({
+  type: "Feature", properties: { pie: t.pie }, geometry: { type: "LineString", coordinates: t.linea } })) });
 
 const dibujarOtras = (opciones) => mapa.getSource("otras").setData({ type: "FeatureCollection", features: opciones.flatMap((o) => o.etapas.flatMap((e) => e.tramos.map((t) => ({
   type: "Feature", properties: { estilo: o.estilo }, geometry: { type: "LineString", coordinates: t.linea } })))) });
@@ -171,7 +174,7 @@ function decir(texto, error = false) {
 function avisar(texto) { decir(texto); callar = setTimeout(decir, 4000, ""); }
 
 function sinRuta() {
-  cargado.then(() => { mapa.getSource("ruta").setData(vacio); dibujarOtras([]); });
+  cargado.then(() => { dibujar("ruta", []); dibujar("luego", []); dibujarOtras([]); });
   $("opciones").hidden = true;
   $("hoja").classList.remove("pendiente");
   $("recorrido").hidden = $("iniciar").hidden = true;
@@ -363,7 +366,8 @@ async function pintar({ etapas, ahorro }) {
   if (pedida !== peticion) return;
   const tramos = etapas.flatMap((e) => e.tramos), suma = (l, c) => l.reduce((n, x) => n + x[c], 0);
   const nombre = (e) => e.hasta ? paradas[e.hasta - 1].nombre : "Vuelta a la salida";
-  dibujar(tramos);
+  dibujar("ruta", tramos);
+  dibujar("luego", []);
   const mejora = manual && ahorro.c >= 60;
   $("mejorar").hidden = !mejora;
   if (mejora) {
@@ -582,6 +586,14 @@ preparar($("parada"), añadir);
 $("origen").addEventListener("input", () => {
   if (salida && !anotando) { const texto = $("origen").value; salirDe(null); $("origen").value = texto; }
 });
+// Con los botes del patinete, el iPhone cree que se agita el móvil y pregunta si «Deshacer texto escrito». Safari olvida lo
+// escrito en toda la página cuando se cierra un marco cualquiera, así que se abre y se cierra uno vacío.
+function olvidarEscrito() {
+  const marco = crear("iframe", { hidden: true });
+  document.body.append(marco);
+  marco.remove();
+}
+document.addEventListener("focusout", () => setTimeout(olvidarEscrito));
 $("viaje").onsubmit = (e) => {
   e.preventDefault();
   const primera = $("sugerencias").querySelector("button");
@@ -640,6 +652,7 @@ $("iniciar").onclick = () => {
   if (!etapasListas) return;
   cerrar();
   document.activeElement?.blur();
+  olvidarEscrito();
   desplegar(false);
   globo?.remove();
   cerrarTramo();

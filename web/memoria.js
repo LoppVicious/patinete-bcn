@@ -13,7 +13,7 @@ export function repartoVigente(texto, ahora = Date.now()) {
 
 // Ajustes y sus valores posibles; el primero es el de fábrica. La voz y el modo noche se guardan aparte.
 export const OPCIONES = { estilo: ["recomendada", "rapida", "llana", "sinpie"], pie: [150, 50, 0], peatonales: [true, false], velocidad: [25, 20],
-  volver: [false, true], ritmo: [1, .85, 1.25], norte: [false, true], grande: [false, true] };
+  volver: [false, true], ritmo: [1, .85, 1.25], norte: [false, true], ahorro: [false, true], grande: [false, true] };
 export function leerAjustes(texto) {
   let a = null;
   try { a = JSON.parse(texto); } catch { /* estropeados: los de fábrica */ }
